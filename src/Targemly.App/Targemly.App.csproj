@@ -1,0 +1,74 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Targemly</AssemblyName>
+    <Product>Targemly | ترجملي</Product>
+    <Authors>Targemly contributors (upstream credits in NOTICE)</Authors>
+    <RootNamespace>Targemly.App</RootNamespace>
+    <ApplicationIcon>Assets\Targemly.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <Version>1.1.1</Version>
+    <AssemblyVersion>1.1.1.0</AssemblyVersion>
+    <FileVersion>1.1.1.0</FileVersion>
+    <StartupObject>Targemly.App.Program</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\logo.png" />
+    <EmbeddedResource Include="Assets\ui-text.json" LogicalName="Targemly.UiText" />
+    <!-- English OCR word list; licensing details are retained in NOTICE. -->
+    <EmbeddedResource Include="Assets\english-words.txt.gz" LogicalName="Targemly.App.Assets.english-words.txt.gz" />
+    <!-- The window and EXE both use the existing stable application icon. -->
+    <Resource Include="Assets\Targemly.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Editable Gemini prompt beside the published EXE, not embedded into a binary. -->
+    <Content Include="..\..\prompts\gemini-system.txt" Link="prompts\gemini-system.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <!-- Optional verified character genders. Never merge this with a different game's profile. -->
+    <Content Include="..\..\prompts\active-game.txt" Link="prompts\active-game.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\prompts\characters.json" Link="prompts\characters.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\prompts\local-fallback.json" Link="prompts\local-fallback.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\prompts\gemini-system.default.txt" Link="prompts\gemini-system.default.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\Use-GTA6.cmd" Link="Use-GTA6.cmd">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\Edit-Gemini-Prompt.cmd" Link="Edit-Gemini-Prompt.cmd">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Targemly.Core\Targemly.Core.csproj" />
+    <ProjectReference Include="..\Targemly.Translation\Targemly.Translation.csproj" />
+    <ProjectReference Include="..\Targemly.Shell\Targemly.Shell.csproj" />
+  </ItemGroup>
+
+</Project>

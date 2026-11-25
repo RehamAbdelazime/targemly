@@ -1,0 +1,23 @@
+# Build outputs
+**/bin/
+**/obj/
+/out/
+/dist/
+/build.log
+/.vs/
+*.user
+*.suo
+*.pdb
+# Local secrets and stream data
+.env
+.env.*
+**/secure.dat
+**/settings.json
+**/history.json
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+/data/
+# Caches
+**/__pycache__/
+*.pyc

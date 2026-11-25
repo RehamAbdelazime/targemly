@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Lightweight local persistent translation cache; ships native SQLite with the published app. -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+    <!-- Override transitive old native SQLite package (GHSA-2m69-gcr7-jv3q). -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Bundle Windows-local resource copies; no dependency on a Mac project. -->
+    <EmbeddedResource Include="Resources\tokens.json" LogicalName="tokens.json" />
+    <EmbeddedResource Include="Resources\obs-overlay.html" LogicalName="obs-overlay.html" Condition="Exists('Resources\obs-overlay.html')" />
+    <EmbeddedResource Include="Resources\ai-models.json" LogicalName="ai-models.json" Condition="Exists('Resources\ai-models.json')" />
+    <EmbeddedResource Include="Resources\packs\*.json.gz" LogicalName="packs/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+  </ItemGroup>
+
+</Project>

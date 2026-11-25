@@ -1,0 +1,18 @@
+root = true
+
+[*.{cs,csx}]
+indent_style = space
+indent_size = 4
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = true
+dotnet_diagnostic.CA2200.severity = warning
+dotnet_diagnostic.CA2000.severity = suggestion
+dotnet_diagnostic.CA1031.severity = suggestion
+
+[*.{js,json,html,css,py,md}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true

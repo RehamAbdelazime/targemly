@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "model": "qwen3:4b-instruct",
+  "endpoint": "http://127.0.0.1:11434/v1",
+  "timeoutMs": 3000,
+  "allowGtx": false
+}

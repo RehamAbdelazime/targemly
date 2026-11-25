@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Targemly.App/Targemly.App.csproj" />
+    <Project Path="src/Targemly.Core/Targemly.Core.csproj" />
+    <Project Path="src/Targemly.Shell/Targemly.Shell.csproj" />
+    <Project Path="src/Targemly.Translation/Targemly.Translation.csproj" />
+  </Folder>
+</Solution>

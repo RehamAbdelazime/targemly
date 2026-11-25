@@ -1,0 +1,1434 @@
+{
+  "ui0001": {
+    "en": "Targemly · Live Translation",
+    "ar": "ترجملي · ترجمة مباشرة"
+  },
+  "ui0002": {
+    "en": "About Targemly",
+    "ar": "حول ترجملي"
+  },
+  "ui0003": {
+    "en": "TARGEMLY",
+    "ar": "ترجملي"
+  },
+  "ui0004": {
+    "en": "A focused desktop workspace for live Egyptian Arabic subtitles.",
+    "ar": "برنامج لعرض ترجمة الألعاب للمصري مباشرة."
+  },
+  "ui0005": {
+    "en": "Capture card · OCR · RAM / SQLite cache · Gemini / local fallback · OBS overlay.",
+    "ar": "كارت التقاط · قراءة OCR · كاش RAM/SQLite · Gemini / موديل محلي · عرض OBS"
+  },
+  "ui0006": {
+    "en": "Open-source attribution",
+    "ar": "حقوق المصدر المفتوح"
+  },
+  "ui0007": {
+    "en": "Based on GameTranslator, copyright © 2026 Sinan Yorulmaz and contributors. Distributed under AGPL-3.0-only; see LICENSE and NOTICE.",
+    "ar": "مبني على GameTranslator؛ حقوق النشر © 2026 سنان يورولماز والمساهمون. التوزيع وفق AGPL-3.0-only؛ راجعي LICENSE وNOTICE."
+  },
+  "ui0008": {
+    "en": "Close",
+    "ar": "إغلاق"
+  },
+  "ui0009": {
+    "en": "Targemly - Live game video",
+    "ar": "ترجملي - فيديو اللعبة المباشر"
+  },
+  "ui0010": {
+    "en": "Waiting for live game video",
+    "ar": "في انتظار فيديو اللعبة"
+  },
+  "ui0011": {
+    "en": "Start translation on the main screen to display game video.",
+    "ar": "ابدئي الترجمة من الشاشة الرئيسية عشان يظهر فيديو اللعبة."
+  },
+  "ui0012": {
+    "en": "🎮 Live game video",
+    "ar": "🎮 فيديو اللعبة المباشر"
+  },
+  "ui0013": {
+    "en": "🖥️ Desktop / OBS",
+    "ar": "🖥️ الكمبيوتر / OBS"
+  },
+  "ui0014": {
+    "en": "1080p LIVE",
+    "ar": "1080p مباشر"
+  },
+  "ui0015": {
+    "en": "🗖 Full screen (F11)",
+    "ar": "🗖 ملء الشاشة (F11)"
+  },
+  "ui0016": {
+    "en": "Press F11 or Esc to exit full-screen mode",
+    "ar": "اضغطي F11 أو ESC للخروج من ملء الشاشة"
+  },
+  "ui0017": {
+    "en": "Choose game",
+    "ar": "اختيار اللعبة"
+  },
+  "ui0018": {
+    "en": "Which game are you playing?",
+    "ar": "بتلعبي أنهي لعبة؟"
+  },
+  "ui0019": {
+    "en": "Choose a game to keep translations in a separate cache. Legacy community translations are not used.",
+    "ar": "اختاري اللعبة عشان نحفظ ترجماتها في كاش مستقل. مش بنستخدم ترجمات المجتمع القديمة."
+  },
+  "ui0020": {
+    "en": "Search games",
+    "ar": "ابحثي عن لعبة"
+  },
+  "ui0021": {
+    "en": "Targemly",
+    "ar": "ترجملي"
+  },
+  "ui0022": {
+    "en": "Live Egyptian Arabic game translation",
+    "ar": "ترجمة الألعاب للمصري أثناء البث"
+  },
+  "ui0023": {
+    "en": "Edit setup",
+    "ar": "تعديل الإعداد"
+  },
+  "ui0024": {
+    "en": "Advanced settings",
+    "ar": "إعدادات متقدمة"
+  },
+  "ui0025": {
+    "en": "Video source",
+    "ar": "مصدر الصورة"
+  },
+  "ui0026": {
+    "en": "Not selected",
+    "ar": "غير محدد"
+  },
+  "ui0027": {
+    "en": "Ready",
+    "ar": "جاهز"
+  },
+  "ui0028": {
+    "en": "Gemini",
+    "ar": "جيميناي"
+  },
+  "ui0029": {
+    "en": "OBS connection",
+    "ar": "اتصال OBS"
+  },
+  "ui0030": {
+    "en": "Disconnected",
+    "ar": "غير متصل"
+  },
+  "ui0031": {
+    "en": "Translation",
+    "ar": "الترجمة"
+  },
+  "ui0032": {
+    "en": "Ready to translate",
+    "ar": "جاهز للترجمة"
+  },
+  "ui0033": {
+    "en": "Start translation",
+    "ar": "بدء الترجمة"
+  },
+  "ui0034": {
+    "en": "Translation zones",
+    "ar": "مناطق الترجمة"
+  },
+  "ui0035": {
+    "en": "Copy OBS URL",
+    "ar": "نسخ رابط OBS"
+  },
+  "ui0036": {
+    "en": "Test OBS",
+    "ar": "اختبار OBS"
+  },
+  "ui0037": {
+    "en": "Original subtitle",
+    "ar": "النص الأصلي"
+  },
+  "ui0038": {
+    "en": "Egyptian Arabic",
+    "ar": "المصري"
+  },
+  "ui0039": {
+    "en": "Targemly setup",
+    "ar": "إعداد Targemly"
+  },
+  "ui0040": {
+    "en": "Three quick setup steps. You can change them anytime.",
+    "ar": "٣ خطوات بسيطة لأول تشغيل، وتقدري تعدليها في أي وقت."
+  },
+  "ui0041": {
+    "en": "Step 1 of 3",
+    "ar": "الخطوة ١ من ٣"
+  },
+  "ui0042": {
+    "en": "1   Video source",
+    "ar": "١   مصدر الصورة"
+  },
+  "ui0043": {
+    "en": "2   Gemini key",
+    "ar": "٢   مفتاح Gemini"
+  },
+  "ui0044": {
+    "en": "3   Position & appearance",
+    "ar": "٣   المكان والشكل"
+  },
+  "ui0045": {
+    "en": "Choose your game video source",
+    "ar": "اختاري مصدر صورة اللعبة"
+  },
+  "ui0046": {
+    "en": "USB / HDMI capture card",
+    "ar": "كارت التقاط USB / HDMI"
+  },
+  "ui0047": {
+    "en": "Desktop / OBS",
+    "ar": "شاشة الكمبيوتر / OBS"
+  },
+  "ui0048": {
+    "en": "Choose a source from the list",
+    "ar": "اختاري المصدر من القائمة"
+  },
+  "ui0049": {
+    "en": "Refresh sources",
+    "ar": "تحديث المصادر"
+  },
+  "ui0050": {
+    "en": "Preview snapshot",
+    "ar": "عرض لقطة للمعاينة"
+  },
+  "ui0051": {
+    "en": "Preview is on demand and stops automatically after a snapshot.",
+    "ar": "المعاينة بتشتغل عند الطلب فقط، وبعد اللقطة بنقفلها تلقائيًا."
+  },
+  "ui0052": {
+    "en": "Choose a source and press Preview",
+    "ar": "اختاري المصدر واضغطي على معاينة"
+  },
+  "ui0053": {
+    "en": "Gemini API key",
+    "ar": "مفتاح Gemini API"
+  },
+  "ui0054": {
+    "en": "If your key is already saved on this computer, you do not need to enter it again.",
+    "ar": "لو المفتاح محفوظ بالفعل على الجهاز، مش محتاجة تدخليه مرة تانية."
+  },
+  "ui0055": {
+    "en": "Checking saved key…",
+    "ar": "بنفحص المفتاح المحفوظ…"
+  },
+  "ui0056": {
+    "en": "Leave blank if a key is saved. Keys are never shown in the interface or logs.",
+    "ar": "سيبيه فاضي لو فيه مفتاح محفوظ. المفتاح مش بيظهر في الواجهة أو السجل."
+  },
+  "ui0057": {
+    "en": "Choose dialogue reading area",
+    "ar": "حددي مكان قراءة الحوار"
+  },
+  "ui0058": {
+    "en": "Drag the rectangle to move it; drag the edges to resize.",
+    "ar": "اسحبي المربع لتحريكه، أو اسحبي أطرافه لتغيير أبعاده."
+  },
+  "ui0059": {
+    "en": "Extra zones",
+    "ar": "مناطق إضافية"
+  },
+  "ui0060": {
+    "en": "Subtitle appearance",
+    "ar": "شكل الترجمة"
+  },
+  "ui0061": {
+    "en": "Font size",
+    "ar": "حجم الخط"
+  },
+  "ui0062": {
+    "en": "OBS subtitle placement",
+    "ar": "مكان الظهور في OBS"
+  },
+  "ui0063": {
+    "en": "Cover original subtitles",
+    "ar": "فوق الكلام الأصلي"
+  },
+  "ui0064": {
+    "en": "Above original subtitles",
+    "ar": "أعلى الكلام الأصلي"
+  },
+  "ui0065": {
+    "en": "Below original subtitles",
+    "ar": "أسفل الكلام الأصلي"
+  },
+  "ui0066": {
+    "en": "Fixed position",
+    "ar": "مكان ثابت"
+  },
+  "ui0067": {
+    "en": "You can edit the zones anytime. The home screen does not show video.",
+    "ar": "تقدري ترجعي لتعديل المناطق في أي وقت. الشاشة الرئيسية مش هتعرض الفيديو."
+  },
+  "ui0068": {
+    "en": "Back",
+    "ar": "السابق"
+  },
+  "ui0069": {
+    "en": "Cancel",
+    "ar": "إلغاء"
+  },
+  "ui0070": {
+    "en": "Next",
+    "ar": "التالي"
+  },
+  "ui0071": {
+    "en": "WORKSPACE SETTINGS",
+    "ar": "إعدادات البرنامج"
+  },
+  "ui0072": {
+    "en": "Fine-tune your stream",
+    "ar": "اضبطي إعدادات البث"
+  },
+  "ui0073": {
+    "en": "←  Back to studio",
+    "ar": "←  العودة للرئيسية"
+  },
+  "ui0074": {
+    "en": "SETTINGS",
+    "ar": "الإعدادات"
+  },
+  "ui0075": {
+    "en": "Reading region",
+    "ar": "منطقة قراءة الترجمة"
+  },
+  "ui0076": {
+    "en": "Multi-zone translation",
+    "ar": "ترجمة مناطق متعددة"
+  },
+  "ui0077": {
+    "en": "Capture & OBS",
+    "ar": "التقاط الصورة وOBS"
+  },
+  "ui0078": {
+    "en": "Subtitle style",
+    "ar": "شكل الترجمة"
+  },
+  "ui0079": {
+    "en": "Translation & Gemini",
+    "ar": "الترجمة وGemini"
+  },
+  "ui0080": {
+    "en": "Help & reset",
+    "ar": "المساعدة وإعادة الضبط"
+  },
+  "ui0081": {
+    "en": "All changes are saved automatically. Your prompts remain editable outside the EXE.",
+    "ar": "كل التغييرات بتتحفظ تلقائيا. تقدري تعدلي تعليمات الترجمة من خارج البرنامج."
+  },
+  "ui0082": {
+    "en": "Choose where to read subtitles",
+    "ar": "اختاري مكان قراءة الترجمة"
+  },
+  "ui0083": {
+    "en": "Automatic is recommended. Use presets or adjust the box only if needed.",
+    "ar": "بننصح بالاختيار التلقائي. ممكن تختاري إعداد جاهز أو تعدلي المربع عند الحاجة."
+  },
+  "ui0084": {
+    "en": "Automatic (recommended)",
+    "ar": "تلقائي (مقترح)"
+  },
+  "ui0085": {
+    "en": "Bottom center",
+    "ar": "أسفل المنتصف"
+  },
+  "ui0086": {
+    "en": "Wide bottom",
+    "ar": "أسفل الشاشة بعرض كبير"
+  },
+  "ui0087": {
+    "en": "Lower half",
+    "ar": "النصف السفلي"
+  },
+  "ui0088": {
+    "en": "Top banner",
+    "ar": "شريط أعلى الشاشة"
+  },
+  "ui0089": {
+    "en": "Custom",
+    "ar": "مخصص"
+  },
+  "ui0090": {
+    "en": "Waiting for picture",
+    "ar": "في انتظار الصورة"
+  },
+  "ui0091": {
+    "en": "Choose a source and press Preview",
+    "ar": "اختاري المصدر واضغطي معاينة"
+  },
+  "ui0092": {
+    "en": "Capture preview / OCR guide",
+    "ar": "معاينة الالتقاط / دليل OCR"
+  },
+  "ui0093": {
+    "en": "Refresh preview",
+    "ar": "تحديث المعاينة"
+  },
+  "ui0094": {
+    "en": "Top",
+    "ar": "فوق"
+  },
+  "ui0095": {
+    "en": "Bottom",
+    "ar": "تحت"
+  },
+  "ui0096": {
+    "en": "Left",
+    "ar": "يسار"
+  },
+  "ui0097": {
+    "en": "Right",
+    "ar": "يمين"
+  },
+  "ui0098": {
+    "en": "Translate multiple screen areas",
+    "ar": "ترجمة أكثر من منطقة بالشاشة"
+  },
+  "ui0099": {
+    "en": "Zone 1 (Dialogue) keeps the existing live OCR and Gemini flow. Add up to three optional zones below; each one translates and appears separately in the SAME OBS Browser Source.",
+    "ar": "منطقة 1 (الحوار) بتحتفظ بقراءة OCR وترجمة Gemini الحالية. ممكن تضيفي 3 مناطق اختيارية، وكل منطقة بتظهر في نفس مصدر OBS."
+  },
+  "ui0100": {
+    "en": "ZONE 1   ·   DIALOGUE",
+    "ar": "المنطقة 1   ·   الحوار"
+  },
+  "ui0101": {
+    "en": "Already active. Its original reading area, speaker context, translation cache and OBS subtitle placement stay unchanged.",
+    "ar": "شغالة بالفعل. هنحافظ على منطقة القراءة والسياق والكاش ومكان ظهور الترجمة."
+  },
+  "ui0102": {
+    "en": "Edit dialogue reading area",
+    "ar": "تعديل منطقة قراءة الحوار"
+  },
+  "ui0103": {
+    "en": "Extra zones are OFF by default. Enable only what you need. Capture is shared; background zones sample changing regions and use bounded OCR/translation concurrency. Test in OBS Preview before streaming.",
+    "ar": "المناطق الإضافية مقفولة افتراضيا. شغّلي بس اللي محتاجاه؛ كل المناطق بتشارك نفس الالتقاط. جرّبي المعاينة في OBS قبل البث."
+  },
+  "ui0104": {
+    "en": "Choose a USB capture device directly, or a game/OBS window",
+    "ar": "اختاري كارت التقاط USB أو نافذة اللعبة أو OBS"
+  },
+  "ui0105": {
+    "en": "Desktop / OBS projector",
+    "ar": "شاشة الكمبيوتر / عرض OBS"
+  },
+  "ui0106": {
+    "en": "Capture card (USB/HDMI) projector",
+    "ar": "كارت التقاط USB/HDMI"
+  },
+  "ui0107": {
+    "en": "Selected video capture device / window / display",
+    "ar": "مصدر الفيديو / النافذة / الشاشة المختارة"
+  },
+  "ui0108": {
+    "en": "Refresh windows",
+    "ar": "تحديث قائمة المصادر"
+  },
+  "ui0109": {
+    "en": "Capture rate (not your game FPS)",
+    "ar": "معدل الالتقاط (مش معدل فريمات اللعبة)"
+  },
+  "ui0110": {
+    "en": "Eco  ·  lowest CPU",
+    "ar": "موفر · أقل استهلاك للمعالج"
+  },
+  "ui0111": {
+    "en": "Balanced  ·  recommended",
+    "ar": "متوازن · مقترح"
+  },
+  "ui0112": {
+    "en": "Fast  ·  lower subtitle delay",
+    "ar": "سريع · تأخير أقل للترجمة"
+  },
+  "ui0113": {
+    "en": "OBS subtitles",
+    "ar": "ترجمة OBS"
+  },
+  "ui0114": {
+    "en": "Select this address and press Ctrl+C if the Copy button fails",
+    "ar": "اختاري الرابط واضغطي Ctrl+C لو زر النسخ مش شغال"
+  },
+  "ui0115": {
+    "en": "Copy Browser Source URL",
+    "ar": "نسخ رابط مصدر المتصفح"
+  },
+  "ui0116": {
+    "en": "Send test subtitle",
+    "ar": "إرسال ترجمة تجريبية"
+  },
+  "ui0117": {
+    "en": "In OBS add a Browser Source (1920 × 1080), then paste the URL. This URL is local to this computer.",
+    "ar": "ضيفي مصدر متصفح في OBS بمقاس 1920 × 1080 والصقي الرابط. الرابط بيشتغل على نفس الجهاز."
+  },
+  "ui0118": {
+    "en": "Arabic subtitle appearance",
+    "ar": "شكل الترجمة العربية"
+  },
+  "ui0119": {
+    "en": "Text color",
+    "ar": "لون الخط"
+  },
+  "ui0120": {
+    "en": "White",
+    "ar": "أبيض"
+  },
+  "ui0121": {
+    "en": "Yellow",
+    "ar": "أصفر"
+  },
+  "ui0122": {
+    "en": "Cyan",
+    "ar": "سماوي"
+  },
+  "ui0123": {
+    "en": "Green",
+    "ar": "أخضر"
+  },
+  "ui0124": {
+    "en": "Orange",
+    "ar": "برتقالي"
+  },
+  "ui0125": {
+    "en": "Font size",
+    "ar": "حجم الخط"
+  },
+  "ui0126": {
+    "en": "Background",
+    "ar": "الخلفية"
+  },
+  "ui0127": {
+    "en": "Fixed position from bottom",
+    "ar": "المسافة الثابتة من أسفل"
+  },
+  "ui0128": {
+    "en": "Bold",
+    "ar": "خط عريض"
+  },
+  "ui0129": {
+    "en": "Color speaker names",
+    "ar": "تلوين أسماء المتحدثين"
+  },
+  "ui0130": {
+    "en": "Show subtitles on PC",
+    "ar": "عرض الترجمة على الكمبيوتر"
+  },
+  "ui0131": {
+    "en": "Placement",
+    "ar": "مكان الترجمة"
+  },
+  "ui0132": {
+    "en": "Cover original",
+    "ar": "تغطية النص الأصلي"
+  },
+  "ui0133": {
+    "en": "Above original",
+    "ar": "فوق النص الأصلي"
+  },
+  "ui0134": {
+    "en": "Below original",
+    "ar": "تحت النص الأصلي"
+  },
+  "ui0135": {
+    "en": "Fixed position",
+    "ar": "مكان ثابت"
+  },
+  "ui0136": {
+    "en": "Test subtitle in OBS",
+    "ar": "اختبار الترجمة في OBS"
+  },
+  "ui0137": {
+    "en": "Original English subtitle",
+    "ar": "الترجمة الإنجليزية الأصلية"
+  },
+  "ui0138": {
+    "en": "Translation preview appears here",
+    "ar": "الترجمة هتظهر هنا"
+  },
+  "ui0139": {
+    "en": "Gemini translation",
+    "ar": "ترجمة Gemini"
+  },
+  "ui0140": {
+    "en": "Fixed smart translation chain",
+    "ar": "سلسلة الترجمة الذكية"
+  },
+  "ui0141": {
+    "en": "RAM / SQLite → Gemini primary → Gemini backup → optional local model → optional GTX. One consistent Egyptian prompt.",
+    "ar": "الكاش → Gemini الأساسي → Gemini الاحتياطي → موديل محلي اختياري → GTX اختياري. نفس تعليمات الترجمة المصرية."
+  },
+  "ui0142": {
+    "en": "Checking saved key…",
+    "ar": "جار فحص المفتاح المحفوظ…"
+  },
+  "ui0143": {
+    "en": "Replace API key only if you need to",
+    "ar": "غيّري مفتاح API عند الحاجة فقط"
+  },
+  "ui0144": {
+    "en": "Save new key",
+    "ar": "حفظ مفتاح جديد"
+  },
+  "ui0145": {
+    "en": "Optional local Egyptian fallback",
+    "ar": "ترجمة مصرية محلية احتياطية (اختياري)"
+  },
+  "ui0146": {
+    "en": "Install an Ollama model only if your PC has spare RAM/GPU power. Edit the local settings file; changes apply after restarting Targemly. Disable GTX there to avoid switching to formal Arabic.",
+    "ar": "شغلي موديل Ollama لو جهازك فيه ذاكرة وقدرة GPU كفاية. عدلي ملف الإعدادات المحلية؛ التغييرات بتظهر بعد إعادة تشغيل ترجملي. اقفلي GTX لتجنب العربية الرسمية."
+  },
+  "ui0147": {
+    "en": "Edit local fallback settings",
+    "ar": "تعديل إعدادات الموديل المحلي"
+  },
+  "ui0148": {
+    "en": "Your Egyptian Arabic prompt",
+    "ar": "تعليمات الترجمة بالمصري"
+  },
+  "ui0149": {
+    "en": "The prompt is stored outside the EXE. Edit it without rebuilding. New prompt revisions use their own cache keys.",
+    "ar": "ملف التعليمات خارج الـEXE؛ تقدري تعدليه من غير بناء جديد. كل نسخة تعليمات ليها مفتاح كاش مستقل."
+  },
+  "ui0150": {
+    "en": "Open prompt in Notepad",
+    "ar": "فتح التعليمات في المفكرة"
+  },
+  "ui0151": {
+    "en": "Optional character facts: verified genders per game, never guessed from a name. Safe to edit between lines.",
+    "ar": "بيانات الشخصيات اختيارية: نوع المتحدث المثبت لكل لعبة، من غير تخمين بالاسم."
+  },
+  "ui0152": {
+    "en": "Set active game",
+    "ar": "تحديد اللعبة الحالية"
+  },
+  "ui0153": {
+    "en": "Edit character facts",
+    "ar": "تعديل بيانات الشخصيات"
+  },
+  "ui0154": {
+    "en": "Note: Gemini calls need internet and may use API quota. A cache hit is local.",
+    "ar": "ملحوظة: Gemini محتاج إنترنت وقد يستخدم من رصيد API. نتائج الكاش محلية."
+  },
+  "ui0155": {
+    "en": "Quick setup",
+    "ar": "الإعداد السريع"
+  },
+  "ui0156": {
+    "en": "1. Open OBS and choose your game or capture card.",
+    "ar": "1. افتحي OBS واختاري اللعبة أو كارت الالتقاط."
+  },
+  "ui0157": {
+    "en": "2. Open an OBS Windowed/Fullscreen Projector if your video comes from OBS.",
+    "ar": "2. لو الصورة جاية من OBS، افتحي عرض نافذة أو ملء الشاشة."
+  },
+  "ui0158": {
+    "en": "3. Choose that window under Capture + OBS, then preview the picture.",
+    "ar": "3. اختاري النافذة من إعدادات الالتقاط وOBS وجربي المعاينة."
+  },
+  "ui0159": {
+    "en": "4. Click Start translation, then add the OBS Browser Source URL.",
+    "ar": "4. اضغطي بدء الترجمة وضيفي رابط مصدر المتصفح في OBS."
+  },
+  "ui0160": {
+    "en": "Reset settings",
+    "ar": "إعادة ضبط الإعدادات"
+  },
+  "ui0161": {
+    "en": "About / licenses",
+    "ar": "حول البرنامج / التراخيص"
+  },
+  "ui0162": {
+    "en": "Original source project",
+    "ar": "المشروع الأصلي"
+  },
+  "ui0163": {
+    "en": "Automatic",
+    "ar": "تلقائي"
+  },
+  "ui0164": {
+    "en": "Custom region",
+    "ar": "منطقة مخصصة"
+  },
+  "ui0165": {
+    "en": "Live",
+    "ar": "مباشر"
+  },
+  "ui0166": {
+    "en": "Waiting",
+    "ar": "انتظار"
+  },
+  "ui0167": {
+    "en": "Idle",
+    "ar": "غير نشط"
+  },
+  "ui0168": {
+    "en": "LIVE",
+    "ar": "مباشر"
+  },
+  "ui0169": {
+    "en": "CONNECTING",
+    "ar": "جار الاتصال"
+  },
+  "ui0170": {
+    "en": "OFF",
+    "ar": "متوقف"
+  },
+  "ui0171": {
+    "en": "On",
+    "ar": "مفعل"
+  },
+  "ui0172": {
+    "en": "Off",
+    "ar": "مقفول"
+  },
+  "ui0173": {
+    "en": "Muted",
+    "ar": "صامت"
+  },
+  "ui0174": {
+    "en": "Video capture active",
+    "ar": "التقاط الفيديو شغال"
+  },
+  "ui0175": {
+    "en": "Waiting for capture...",
+    "ar": "في انتظار الالتقاط…"
+  },
+  "ui0176": {
+    "en": "Waiting for video",
+    "ar": "في انتظار الفيديو"
+  },
+  "ui0177": {
+    "en": "Video connected",
+    "ar": "الفيديو متصل"
+  },
+  "ui0178": {
+    "en": "OBS overlay connected",
+    "ar": "عرض OBS متصل"
+  },
+  "ui0179": {
+    "en": "OBS overlay not connected",
+    "ar": "عرض OBS غير متصل"
+  },
+  "ui0180": {
+    "en": "No video",
+    "ar": "مفيش فيديو"
+  },
+  "ui0181": {
+    "en": "Start translation or refresh to preview video.",
+    "ar": "ابدئي الترجمة أو حدثي المعاينة لعرض الفيديو."
+  },
+  "ui0182": {
+    "en": "Waiting for video...",
+    "ar": "في انتظار الفيديو…"
+  },
+  "ui0183": {
+    "en": "Select a video device or game window, then press Preview or Start.",
+    "ar": "اختاري جهاز الفيديو أو نافذة اللعبة واضغطي معاينة أو بدء."
+  },
+  "ui0184": {
+    "en": "Subtitles active",
+    "ar": "الترجمة شغالة"
+  },
+  "ui0185": {
+    "en": "Checking Gemini key…",
+    "ar": "جار فحص مفتاح Gemini…"
+  },
+  "ui0186": {
+    "en": "Key couldn't be verified. Check internet access, model availability and quota.",
+    "ar": "تعذر التحقق من المفتاح. راجعي الإنترنت وتوفر الموديل والرصيد."
+  },
+  "ui0187": {
+    "en": "An API key is required to use Gemini.",
+    "ar": "مفتاح API مطلوب لاستخدام Gemini."
+  },
+  "ui0188": {
+    "en": "Source required",
+    "ar": "لازم تختاري مصدر"
+  },
+  "ui0189": {
+    "en": "Choose a capture device, window or monitor before continuing.",
+    "ar": "اختاري كارت الالتقاط أو النافذة أو الشاشة قبل المتابعة."
+  },
+  "ui0190": {
+    "en": "Invalid reading area",
+    "ar": "منطقة قراءة غير صالحة"
+  },
+  "ui0191": {
+    "en": "Resize the dialogue rectangle so it covers a valid part of the image.",
+    "ar": "كبري مربع الحوار عشان يغطي مساحة صالحة من الصورة."
+  },
+  "ui0192": {
+    "en": "Save failed",
+    "ar": "فشل الحفظ"
+  },
+  "ui0193": {
+    "en": "USB / HDMI capture card",
+    "ar": "كارت التقاط USB / HDMI"
+  },
+  "ui0194": {
+    "en": "OBS / capture window",
+    "ar": "نافذة OBS / الالتقاط"
+  },
+  "ui0195": {
+    "en": "Desktop / OBS window",
+    "ar": "نافذة الكمبيوتر / OBS"
+  },
+  "ui0196": {
+    "en": "Content type",
+    "ar": "نوع المحتوى"
+  },
+  "ui0197": {
+    "en": "OBS position",
+    "ar": "مكانه في OBS"
+  },
+  "ui0198": {
+    "en": "Follow = near original text; Custom = your own spot.",
+    "ar": "اتبع الأصل = جنب النص؛ مخصص = المكان اللي تختاريه."
+  },
+  "ui0199": {
+    "en": "Short zone name",
+    "ar": "اسم قصير للمنطقة"
+  },
+  "ui0200": {
+    "en": "Draw OCR area",
+    "ar": "تحديد منطقة القراءة"
+  },
+  "ui0201": {
+    "en": "Draw OBS position",
+    "ar": "تحديد مكان OBS"
+  },
+  "ui0202": {
+    "en": "Read zone now",
+    "ar": "قراءة المنطقة الآن"
+  },
+  "ui0203": {
+    "en": "Live zone test",
+    "ar": "اختبار المنطقة"
+  },
+  "ui0204": {
+    "en": "Enable this zone and start translation first, then try again.",
+    "ar": "شغلي المنطقة وابدئي الترجمة قبل الاختبار."
+  },
+  "ui0205": {
+    "en": "Reading…",
+    "ar": "جار القراءة…"
+  },
+  "ui0206": {
+    "en": "Waiting for text change",
+    "ar": "في انتظار تغيير النص"
+  },
+  "ui0207": {
+    "en": "Disabled (no extra CPU / API usage)",
+    "ar": "مقفولة (بدون استهلاك إضافي)"
+  },
+  "ui0208": {
+    "en": "Save area",
+    "ar": "حفظ المنطقة"
+  },
+  "ui0209": {
+    "en": "Zone",
+    "ar": "منطقة"
+  },
+  "ui0210": {
+    "en": "Last",
+    "ar": "آخر ترجمة"
+  },
+  "ui0211": {
+    "en": "Mission",
+    "ar": "مهمة"
+  },
+  "ui0212": {
+    "en": "Notification",
+    "ar": "إشعار"
+  },
+  "ui0213": {
+    "en": "Other",
+    "ar": "أخرى"
+  },
+  "ui0214": {
+    "en": "FollowOriginal",
+    "ar": "اتباع الأصل"
+  },
+  "ui0215": {
+    "en": "No subtitles to export yet.",
+    "ar": "مفيش ترجمات للتصدير لسه."
+  },
+  "ui0216": {
+    "en": "History empty",
+    "ar": "السجل فاضي"
+  },
+  "ui0217": {
+    "en": "Subtitle history exported.",
+    "ar": "تم تصدير سجل الترجمة."
+  },
+  "ui0218": {
+    "en": "Subtitle history exported as JSON.",
+    "ar": "تم تصدير سجل الترجمة كـJSON."
+  },
+  "ui0219": {
+    "en": "Export complete",
+    "ar": "اكتمل التصدير"
+  },
+  "ui0220": {
+    "en": "OBS connection error",
+    "ar": "خطأ اتصال OBS"
+  },
+  "ui0221": {
+    "en": "OBS URL copied",
+    "ar": "تم نسخ رابط OBS"
+  },
+  "ui0222": {
+    "en": "Copy failed",
+    "ar": "فشل النسخ"
+  },
+  "ui0223": {
+    "en": "Test OBS subtitles",
+    "ar": "اختبار ترجمة OBS"
+  },
+  "ui0224": {
+    "en": "Error",
+    "ar": "خطأ"
+  },
+  "ui0225": {
+    "en": "Reset Targemly settings?",
+    "ar": "هل تريدين إعادة ضبط إعدادات ترجملي؟"
+  },
+  "ui0226": {
+    "en": "Enter a valid Gemini API key.",
+    "ar": "اكتبي مفتاح Gemini API صالح."
+  },
+  "ui0227": {
+    "en": "Missing API key",
+    "ar": "مفتاح API ناقص"
+  },
+  "ui0228": {
+    "en": "Gemini is selected, but its current API quota is exhausted. Check AI Studio limits before going live.",
+    "ar": "Gemini مفعل لكن الرصيد خلص. راجعي حدود Google AI Studio قبل البث."
+  },
+  "ui0229": {
+    "en": "Gemini quota",
+    "ar": "رصيد Gemini"
+  },
+  "ui0230": {
+    "en": "Gemini API key verified. The fixed translation chain is active.",
+    "ar": "تم التحقق من مفتاح Gemini، وسلسلة الترجمة جاهزة."
+  },
+  "ui0231": {
+    "en": "Gemini active",
+    "ar": "Gemini جاهز"
+  },
+  "ui0232": {
+    "en": "Gemini connection error",
+    "ar": "مشكلة اتصال Gemini"
+  },
+  "ui0233": {
+    "en": "The Gemini API key is invalid. Create a key in Google AI Studio.",
+    "ar": "مفتاح Gemini غير صالح. استخدمي مفتاحًا صالحًا من Google AI Studio."
+  },
+  "ui0234": {
+    "en": "Gemini quota is exhausted. Check usage limits in Google AI Studio.",
+    "ar": "رصيد Gemini خلص. راجعي حد الاستخدام في Google AI Studio."
+  },
+  "ui0235": {
+    "en": "Gemini rejected this model. Check model availability in your Google AI Studio account.",
+    "ar": "Gemini رفض الموديل. تأكدي إنه متاح في حسابك."
+  },
+  "ui0236": {
+    "en": "Cannot reach Gemini right now. Check internet access and try again.",
+    "ar": "مش قادرين نوصل لـGemini. راجعي الإنترنت وحاولي تاني."
+  },
+  "ui0237": {
+    "en": "Local fallback",
+    "ar": "الموديل المحلي الاحتياطي"
+  },
+  "ui0238": {
+    "en": "Prompt",
+    "ar": "التعليمات"
+  },
+  "ui0239": {
+    "en": "Active game",
+    "ar": "اللعبة الحالية"
+  },
+  "ui0240": {
+    "en": "Character profiles",
+    "ar": "ملفات الشخصيات"
+  },
+  "ui0241": {
+    "en": "API key: securely saved — no action needed",
+    "ar": "مفتاح API محفوظ بأمان، مش محتاج أي إجراء."
+  },
+  "ui0242": {
+    "en": "Could not open game title: ",
+    "ar": "تعذر فتح اسم اللعبة: "
+  },
+  "ui0243": {
+    "en": "Could not open character facts: ",
+    "ar": "تعذر فتح بيانات الشخصيات: "
+  },
+  "ui0244": {
+    "en": "Could not open the Gemini prompt: ",
+    "ar": "تعذر فتح تعليمات Gemini: "
+  },
+  "ui0245": {
+    "en": "Cannot open local fallback settings: ",
+    "ar": "تعذر فتح إعدادات الموديل المحلي: "
+  },
+  "ui0246": {
+    "en": "Unable to start the OBS subtitle server: ",
+    "ar": "تعذر تشغيل سيرفر ترجمة OBS: "
+  },
+  "ui0247": {
+    "en": "Unable to verify key: ",
+    "ar": "تعذر التحقق من المفتاح: "
+  },
+  "ui0248": {
+    "en": "Couldn't save setup: ",
+    "ar": "تعذر حفظ الإعدادات: "
+  },
+  "ui0249": {
+    "en": "Capture error: ",
+    "ar": "خطأ الالتقاط: "
+  },
+  "ui0250": {
+    "en": "Windows couldn't list video devices: ",
+    "ar": "تعذر عرض أجهزة الفيديو على Windows: "
+  },
+  "ui0251": {
+    "en": "No camera/capture devices found — check USB and Windows camera privacy",
+    "ar": "مفيش أجهزة تصوير أو التقاط. راجعي USB وإعدادات خصوصية الكاميرا."
+  },
+  "ui0252": {
+    "en": "── Connected video devices (USB / HDMI) ──",
+    "ar": "── أجهزة فيديو متصلة (USB/HDMI) ──"
+  },
+  "ui0253": {
+    "en": "── OBS projector / capture utility (optional) ──",
+    "ar": "── عرض OBS أو أدوات الالتقاط (اختياري) ──"
+  },
+  "ui0254": {
+    "en": "── Game windows & OBS ──",
+    "ar": "── نوافذ الألعاب وOBS ──"
+  },
+  "ui0255": {
+    "en": "── 🖥️ Displays / monitors ──",
+    "ar": "── 🖥️ الشاشات ──"
+  },
+  "ui0256": {
+    "en": "Full screen",
+    "ar": "ملء الشاشة"
+  },
+  "ui0257": {
+    "en": "Extra",
+    "ar": "إضافي"
+  },
+  "ui0258": {
+    "en": "Draw a larger rectangle inside the video (minimum 3% each side).",
+    "ar": "ارسمي مستطيل أكبر داخل الفيديو (3% على الأقل لكل جانب)."
+  },
+  "ui0259": {
+    "en": "Stop translation",
+    "ar": "إيقاف الترجمة"
+  },
+  "ui0260": {
+    "en": "Translation running",
+    "ar": "الترجمة شغالة"
+  },
+  "ui0261": {
+    "en": "Key saved",
+    "ar": "المفتاح محفوظ"
+  },
+  "ui0262": {
+    "en": "Key required",
+    "ar": "المفتاح مطلوب"
+  },
+  "ui0263": {
+    "en": "Connected",
+    "ar": "متصل"
+  },
+  "ui0264": {
+    "en": "Waiting for dialogue…",
+    "ar": "في انتظار الحوار…"
+  },
+  "ui0265": {
+    "en": "No translation yet",
+    "ar": "لسه مفيش ترجمة"
+  },
+  "ui0266": {
+    "en": "Running",
+    "ar": "شغّال"
+  },
+  "ui0267": {
+    "en": "Stopped",
+    "ar": "متوقف"
+  },
+  "ui0268": {
+    "en": "Dialogue",
+    "ar": "الحوار"
+  },
+  "ui0269": {
+    "en": "Your key is already saved. No need to enter it again.",
+    "ar": "المفتاح محفوظ بالفعل، مش محتاجة تدخليه تاني."
+  },
+  "ui0270": {
+    "en": "Enter the Gemini key only if it is not saved.",
+    "ar": "اكتبي مفتاح Gemini لو مش محفوظ."
+  },
+  "ui0271": {
+    "en": "Save setup",
+    "ar": "حفظ الإعداد"
+  },
+  "ui0272": {
+    "en": "Select OCR area",
+    "ar": "تحديد القراءة"
+  },
+  "ui0273": {
+    "en": "OBS position",
+    "ar": "مكانها في OBS"
+  },
+  "ui0274": {
+    "en": "Zone",
+    "ar": "منطقة"
+  },
+  "ui0275": {
+    "en": "UI language",
+    "ar": "لغة الواجهة"
+  },
+  "ui0276": {
+    "en": "English",
+    "ar": "الإنجليزية"
+  },
+  "ui0277": {
+    "en": "Arabic",
+    "ar": "العربية"
+  },
+  "ui0278": {
+    "en": "Gemini is required. Add a key under Settings → Translation.",
+    "ar": "لازم تضيفي مفتاح Gemini من الإعدادات ← الترجمة."
+  },
+  "ui0279": {
+    "en": "Choose a capture device",
+    "ar": "اختاري جهاز الالتقاط"
+  },
+  "ui0280": {
+    "en": "Choose your USB/HDMI capture card from the video-source dropdown. If Windows doesn't list it, check USB connection and Windows camera privacy settings, then click Refresh.",
+    "ar": "اختاري كارت الالتقاط USB/HDMI من قائمة الفيديو. لو مش ظاهر، راجعي USB وخصوصية الكاميرا في Windows ثم اضغطي تحديث."
+  },
+  "ui0281": {
+    "en": "Gemini API key required",
+    "ar": "مطلوب مفتاح Gemini API"
+  },
+  "ui0282": {
+    "en": "OCR area: ",
+    "ar": "منطقة القراءة: "
+  },
+  "ui0283": {
+    "en": "Recent translation",
+    "ar": "آخر ترجمة"
+  },
+  "ui0284": {
+    "en": "Last: ",
+    "ar": "آخر ترجمة: "
+  },
+  "ui0285": {
+    "en": "Zone ",
+    "ar": "منطقة "
+  },
+  "ui0286": {
+    "en": "Line ",
+    "ar": "سطر "
+  },
+  "ui0287": {
+    "en": " lines translated",
+    "ar": " سطر مترجم"
+  },
+  "ui0288": {
+    "en": "Use an unnamed session cache when no game is selected",
+    "ar": "استخدمي كاش جلسة من غير اسم لعبة لو مش مختارة لعبة."
+  },
+  "ui0289": {
+    "en": "No matching game found. Choose Automatic to continue.",
+    "ar": "ملقيناش لعبة مطابقة. اختاري تلقائي عشان تكملي."
+  },
+  "ui0290": {
+    "en": "Copied! Add a Browser Source in OBS and paste:",
+    "ar": "تم النسخ! ضيفي مصدر متصفح في OBS والصقي:"
+  },
+  "ui0291": {
+    "en": "Test subtitle sent for 8 seconds.",
+    "ar": "تم إرسال الترجمة التجريبية لمدة 8 ثواني."
+  },
+  "ui0292": {
+    "en": "Set width=1920, height=1080 and keep the source above the video.",
+    "ar": "خلي العرض 1920 والارتفاع 1080، وخلي المصدر فوق الفيديو."
+  },
+  "ui0293": {
+    "en": "Windows clipboard is busy. The OBS URL is selected in the Capture & OBS settings.",
+    "ar": "حافظة Windows مشغولة. رابط OBS متحدد في إعدادات الالتقاط وOBS."
+  },
+  "ui0294": {
+    "en": "Press Ctrl+C, then paste it in a Browser Source in OBS.",
+    "ar": "اضغطي Ctrl+C والصقي الرابط في مصدر المتصفح في OBS."
+  },
+  "ui0295": {
+    "en": "In OBS, add a Browser Source with this URL:",
+    "ar": "في OBS ضيفي مصدر متصفح بالرابط ده:"
+  },
+  "ui0296": {
+    "en": "Set it above the capture-card source. If it does not appear, check the 'OBS Browser Source' connection indicator on Home.",
+    "ar": "خليه فوق مصدر كارت الالتقاط. لو مش ظاهر، راجعي مؤشر اتصال مصدر متصفح OBS في الرئيسية."
+  },
+  "ui0297": {
+    "en": "Text files (*.txt)|*.txt",
+    "ar": "ملفات نصية (*.txt)|*.txt"
+  },
+  "ui0298": {
+    "en": "JSON files (*.json)|*.json",
+    "ar": "ملفات JSON (*.json)|*.json"
+  },
+  "ui0299": {
+    "en": "Window",
+    "ar": "نافذة"
+  },
+  "ui0300": {
+    "en": "No camera/capture devices found — check USB and Windows camera privacy",
+    "ar": "مفيش أجهزة تصوير أو التقاط. راجعي USB وخصوصية الكاميرا في Windows."
+  },
+  "ui0301": {
+    "en": "Close Targemly before installing an update.",
+    "ar": "اقفلي ترجملي قبل تثبيت التحديث."
+  },
+  "ui0302": {
+    "en": "Targemly could not start: these files are missing from its folder:",
+    "ar": "ترجملي مش قادر يبدأ بسبب ملفات ناقصة من المجلد:"
+  },
+  "ui0303": {
+    "en": "Targemly encountered an unexpected error:",
+    "ar": "حصل خطأ غير متوقع في ترجملي:"
+  },
+  "ui0304": {
+    "en": "The portable data folder is not writable. Extract the ZIP to a writable folder, not Program Files.",
+    "ar": "مجلد بيانات النسخة المحمولة غير قابل للكتابة. فكّي ZIP في مجلد عندك صلاحية تعديل فيه، مش Program Files."
+  },
+  "ui0305": {
+    "en": "Select your USB/HDMI capture card by its device name, or an OBS projector as a fallback.",
+    "ar": "اختاري كارت الالتقاط من اسمه، أو عرض OBS كخيار احتياطي."
+  },
+  "ui0306": {
+    "en": "Choose the game window, OBS projector, or monitor you want to read.",
+    "ar": "اختاري نافذة اللعبة أو عرض OBS أو الشاشة اللي عايزة تقري منها."
+  },
+  "ui0307": {
+    "en": "Waiting for capture card",
+    "ar": "في انتظار كارت الالتقاط"
+  },
+  "ui0308": {
+    "en": "📹 Capture card preview",
+    "ar": "📹 معاينة كارت الالتقاط"
+  },
+  "ui0309": {
+    "en": "🖥️ Desktop / OBS preview",
+    "ar": "🖥️ معاينة الكمبيوتر / OBS"
+  },
+  "ui0310": {
+    "en": "Waiting for OBS",
+    "ar": "في انتظار OBS"
+  },
+  "ui0311": {
+    "en": "Waiting",
+    "ar": "في الانتظار"
+  },
+  "ui0312": {
+    "en": "Translating",
+    "ar": "بيترجم"
+  },
+  "ui0313": {
+    "en": "Everything is ready. Press Start translation.",
+    "ar": "كل الإعدادات جاهزة. اضغطي بدء الترجمة."
+  },
+  "ui0314": {
+    "en": "Subtitles are being sent to OBS.",
+    "ar": "الترجمة بتتبعت إلى OBS."
+  },
+  "ui0315": {
+    "en": "Gemini is unavailable. Check API limits under Settings → Translation.",
+    "ar": "Gemini مش متاح. راجعي حدود API من الإعدادات ← الترجمة."
+  },
+  "ui0316": {
+    "en": "Gemini needs an API key. Open Settings → Translation.",
+    "ar": "Gemini محتاج مفتاح API. افتحي الإعدادات ← الترجمة."
+  },
+  "ui0317": {
+    "en": "Selected video source is unavailable.",
+    "ar": "مصدر الفيديو المختار مش متاح."
+  },
+  "ui0318": {
+    "en": "Add http://127.0.0.1:",
+    "ar": "ضيفي http://127.0.0.1:"
+  },
+  "ui0319": {
+    "en": " as OBS Browser Source.",
+    "ar": " كمصدر متصفح في OBS."
+  },
+  "ui0320": {
+    "en": "No source selected",
+    "ar": "مفيش مصدر محدد"
+  },
+  "ui0321": {
+    "en": "Select a USB capture device above, or open an OBS projector and Refresh",
+    "ar": "اختاري كارت التقاط USB من فوق، أو افتحي عرض OBS واضغطي تحديث"
+  },
+  "ui0322": {
+    "en": "Game windows & OBS",
+    "ar": "نوافذ الألعاب وOBS"
+  },
+  "ui0323": {
+    "en": "Waiting for text",
+    "ar": "في انتظار النص"
+  },
+  "ui0324": {
+    "en": "Input type",
+    "ar": "نوع المحتوى"
+  },
+  "ui0325": {
+    "en": "Pause",
+    "ar": "إيقاف مؤقت"
+  },
+  "ui0326": {
+    "en": "Open OBS",
+    "ar": "فتح OBS"
+  },
+  "ui0327": {
+    "en": "Enable overlay",
+    "ar": "تفعيل عرض الترجمة"
+  },
+  "ui0328": {
+    "en": "Gemini key is saved and encrypted on this computer.",
+    "ar": "مفتاح Gemini محفوظ ومشفر على الجهاز."
+  },
+  "ui0329": {
+    "en": "No saved API key.",
+    "ar": "مفيش مفتاح API محفوظ."
+  },
+  "ui0330": {
+    "en": "Public livestream",
+    "ar": "بث مباشر"
+  },
+  "ui0331": {
+    "en": "Targemly: Drag subtitles into position",
+    "ar": "ترجملي: اسحبي الترجمة للمكان اللي يعجبك"
+  },
+  "ui0332": {
+    "en": "(Double-click to lock position)",
+    "ar": "(اضغطي مرتين لتثبيت المكان)"
+  },
+  "ui0333": {
+    "en": "BEKLEMEDE",
+    "ar": "في الانتظار"
+  },
+  "ui0334": {
+    "en": "You can enable OBS subtitles after starting translation.",
+    "ar": "تقدري تفعلي ترجمة OBS بعد بدء الترجمة."
+  },
+  "ui0335": {
+    "en": "Reset area",
+    "ar": "إعادة ضبط المنطقة"
+  },
+  "ui0336": {
+    "en": "Choose video source",
+    "ar": "اختاري مصدر الفيديو"
+  },
+  "ui0337": {
+    "en": "Capture card",
+    "ar": "كارت التقاط"
+  },
+  "ui0338": {
+    "en": "Enter an API key to start translation.",
+    "ar": "اكتبي مفتاح API لبدء الترجمة."
+  },
+  "ui0339": {
+    "en": "Step {0} of 3",
+    "ar": "الخطوة {0} من 3"
+  },
+  "ui0340": {
+    "en": "Follow original",
+    "ar": "اتبع الأصل"
+  },
+  "ui0341": {
+    "en": "Custom position",
+    "ar": "مكان مخصص"
+  },
+  "ui0342": {
+    "en": "Video unavailable",
+    "ar": "الفيديو غير متاح"
+  },
+  "ui0343": {
+    "en": "Select your physical capture device from the dropdown, or an OBS projector. Check camera access under Windows privacy settings.",
+    "ar": "اختاري كارت الالتقاط من القائمة أو عرض OBS. راجعي صلاحية استخدام الكاميرا في Windows."
+  },
+  "ui0344": {
+    "en": "Could not capture the selected window or display.",
+    "ar": "تعذر التقاط النافذة أو الشاشة المحددة."
+  },
+  "ui0345": {
+    "en": "Please keep your OBS projector or game capture window visible.",
+    "ar": "خلي نافذة عرض OBS أو اللعبة ظاهرة."
+  },
+  "ui0346": {
+    "en": "API key: not configured",
+    "ar": "مفيش مفتاح API محفوظ."
+  },
+  "ui0347": {
+    "en": "Zone {0}: draw the position for this translation in OBS",
+    "ar": "المنطقة {0}: حددي مكان ظهور الترجمة في OBS"
+  },
+  "ui0348": {
+    "en": "Zone {0}: draw the area to read from the game",
+    "ar": "المنطقة {0}: حددي المكان اللي نقرأه من اللعبة"
+  },
+  "ui0349": {
+    "en": "OBS output position",
+    "ar": "مكان الترجمة في OBS"
+  },
+  "ui0350": {
+    "en": "OCR reading area",
+    "ar": "منطقة قراءة OCR"
+  },
+  "ui0351": {
+    "en": "Invalid area",
+    "ar": "منطقة غير صالحة"
+  },
+  "ui0352": {
+    "en": "Game title",
+    "ar": "اسم اللعبة"
+  },
+  "ui0353": {
+    "en": "Checking saved Gemini key…",
+    "ar": "جار فحص مفتاح Gemini المحفوظ…"
+  },
+  "ui0354": {
+    "en": "The game picture appears here once translating starts.",
+    "ar": "صورة اللعبة هتظهر هنا بعد ما تبدأ الترجمة."
+  },
+  "ui0355": {
+    "en": "Drag over the text you want to translate. Esc or right-click closes.",
+    "ar": "اسحبي فوق النص اللي عايزة تترجميه. ESC أو كليك يمين للإغلاق."
+  },
+  "ui0356": {
+    "en": "Translating…",
+    "ar": "جار الترجمة…"
+  },
+  "ui0357": {
+    "en": "No text found in this area.",
+    "ar": "ملقيناش نص في المنطقة دي."
+  },
+  "ui0358": {
+    "en": "Could not translate this area.",
+    "ar": "تعذر ترجمة المنطقة دي."
+  }
+}

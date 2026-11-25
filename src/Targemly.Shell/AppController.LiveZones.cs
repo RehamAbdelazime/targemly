@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using Targemly.Core;
+
+namespace Targemly.Shell;
+
+public sealed partial class AppController
+{
+    public IReadOnlyList<LiveZoneSettings> ConfiguredLiveZones =>
+        (settings.LiveZones ?? LiveZoneSettings.Defaults()).AsReadOnly();
+
+    public void UpdateLiveZone(LiveZoneSettings config)
+    {
+        if (config.Slot is < 2 or > 4) return;
+        var zones = (settings.LiveZones ?? LiveZoneSettings.Defaults()).ToList();
+        zones.RemoveAll(item => item.Slot == config.Slot);
+        zones.Add(LiveZoneSettings.Safe(config));
+        Settings = settings with { LiveZones = zones.OrderBy(item => item.Slot).ToList() };
+    }
+
+    public void TestLiveZone(int slot)
+    {
+        if (lastFrame is { } frame) liveZones?.RequestNow(slot, frame);
+    }
+
+    private void RebuildLiveZones()
+    {
+        liveZones?.Dispose();
+        liveZones = null;
+        var configured = settings.LiveZones ?? LiveZoneSettings.Defaults();
+        if (!configured.Any(item => item.Enabled)) return;
+        // A separate cheap reader prevents concurrency between subtitle OCR and
+        // additional UI text OCR. Extra OCR itself is serialized by the coordinator.
+        var regionReader = services.MakeReader(settings.SourceLanguage);
+        if (regionReader is null) return;
+        liveZones = new LiveZoneCoordinator(configured, regionReader, MakeTranslator, server,
+            (slot, source, target) => post(() => LiveZoneTranslated?.Invoke(slot, source, target)),
+            (slot, message) => post(() => LiveZoneStatusChanged?.Invoke(slot, message)));
+    }
+}

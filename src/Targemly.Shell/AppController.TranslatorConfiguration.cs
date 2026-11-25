@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+using System.ComponentModel;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+using Targemly.Core;
+
+
+
+using Targemly.Translation;
+
+namespace Targemly.Shell;
+
+public sealed partial class AppController
+{
+    private ITextTranslator MakeTranslator()
+    {
+        if (store.Load<string>(StoreKeys.GeminiKey) is { Length: > 0 } key &&
+            services.MakeGeminiTranslator(key, null, settings.SourceLanguage, settings.TargetLanguage) is { } gemini)
+            return gemini;
+        // Never fall back straight to GTX when the Gemini key has not been configured.
+        return new UnavailableTranslator(TranslatorStatus.EngineFailed);
+    }
+
+    /// <summary>Kayıtlı bir Google Gemini anahtarı var mı.</summary>
+    public bool HasGeminiKey => store.Load<string>(StoreKeys.GeminiKey) is { Length: > 0 };
+
+    /// <summary>Gemini anahtarını dener; geçerliyse kaydeder ve Gemini'yi aktif model yapar.</summary>
+    public async Task<OnlineKeyCheck> SetGeminiKeyAsync(string key)
+    {
+        key = key.Trim();
+        var check = await services.CheckGeminiKeyAsync(key);
+        if (check.State is OnlineKeyState.Valid or OnlineKeyState.QuotaExceeded)
+        {
+            store.Save(StoreKeys.GeminiKey, key);
+            Changed(nameof(HasGeminiKey));
+            Settings = settings with { Engine = TranslationEngine.Gemini, OnlineTranslation = true };
+            if (isRunning) MakePipeline();
+            RefreshTranslatorStatus();
+        }
+        return check;
+    }
+
+    public void RemoveGeminiKey()
+    {
+        store.Remove(StoreKeys.GeminiKey);
+        Changed(nameof(HasGeminiKey));
+        // Keep Gemini selected. Without its key, translation stops rather than silently using GTX.
+        if (isRunning) MakePipeline();
+        RefreshTranslatorStatus();
+    }
+
+    private void RefreshTranslatorStatus()
+    {
+        TranslatorStatus = settings.Engine == TranslationEngine.Gemini && !HasGeminiKey
+            ? TranslatorStatus.EngineFailed : TranslatorStatus.Ready;
+    }
+}

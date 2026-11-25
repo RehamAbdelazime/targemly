@@ -1,0 +1,17 @@
+<Project>
+  <!-- SPDX-License-Identifier: AGPL-3.0-only -->
+  <PropertyGroup>
+    <LangVersion>14.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>1.1.1</Version>
+    <AssemblyVersion>1.1.1.0</AssemblyVersion>
+    <FileVersion>1.1.1.0</FileVersion>
+    <Company>Targemly</Company>
+    <Authors>Targemly contributors</Authors>
+    <Product>Targemly | ترجملي</Product>
+    <Copyright>Copyright © 2026 Targemly contributors. Third-party credits in LICENSE and NOTICE.</Copyright>
+    <!-- WPF projesi Mac'te de derlenebilsin (çalıştırmak için Windows gerekir). -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+</Project>
