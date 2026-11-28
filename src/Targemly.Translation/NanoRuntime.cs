@@ -135,6 +135,7 @@ public sealed class NanoRuntime : IDisposable
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or InvalidOperationException
             or System.ComponentModel.Win32Exception or IOException or JsonException or KeyNotFoundException)
         {
+            SubtitleLog.Write("Nano startup failed: " + error.GetType().Name);
             throw new TranslatorException(TranslatorStatus.EngineFailed, error);
         }
         finally { if (entered) serial.Release(); }
@@ -152,6 +153,7 @@ public sealed class NanoRuntime : IDisposable
             entered = true;
             RequireRunning();
             if (!ready) throw new TranslatorException(TranslatorStatus.EngineFailed);
+            long started = Stopwatch.GetTimestamp();
             using var req = Request(HttpMethod.Post, "v1/chat/completions");
             req.Content = JsonContent.Create(new {
                 messages = new[] { new { role = "user", content = prompt } },
@@ -161,7 +163,9 @@ public sealed class NanoRuntime : IDisposable
             });
             using var response = await http.SendAsync(req, ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            return NanoPrompt.ReadAnswer(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            var translated = NanoPrompt.ReadAnswer(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            SubtitleLog.Write($"Nano inference: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms");
+            return translated;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (TranslatorException) { throw; }

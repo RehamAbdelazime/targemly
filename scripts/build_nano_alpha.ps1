@@ -17,7 +17,7 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw ".NET 10 SD
 if (Test-Path -LiteralPath $OutputPath) { throw "Output folder already exists. Choose a fresh -OutputPath; existing builds are never overwritten." }
 & dotnet run --project (Join-Path $root "tests\Targemly.Nano.Smoke\Targemly.Nano.Smoke.csproj") -c Release
 if ($LASTEXITCODE -ne 0) { throw "Nano smoke checks failed" }
-& dotnet publish (Join-Path $root "src\Targemly.App\Targemly.App.csproj") -c Release -r win-x64 --self-contained true -o $OutputPath
+& dotnet publish (Join-Path $root "src\Targemly.App\Targemly.App.csproj") -c Release -r win-x64 --self-contained true '-p:PublishSingleFile=true' '-p:IncludeNativeLibrariesForSelfExtract=true' '-p:IncludeAllContentForSelfExtract=false' '-p:PublishTrimmed=false' '-p:DebugType=none' '-p:DebugSymbols=false' -o $OutputPath
 if ($LASTEXITCODE -ne 0) { throw "Build failed; do not deploy this directory." }
 if (-not (Test-Path (Join-Path $OutputPath "Targemly.exe"))) { throw "Missing application executable" }
 $nano = Join-Path $OutputPath "nano"
