@@ -23,7 +23,8 @@ public enum TranslationEngine
     Gemini,
     /// <summary>Legacy saved-settings value. Automatically migrated to fallback translation.</summary>
     [Obsolete("Legacy only; use DirectML or Gemini") ]
-    DeepL
+    DeepL,
+    NanoLocal
 }
 
 /// <summary>Capture only; never changes the game's FPS or OCR algorithms.</summary>
@@ -210,6 +211,11 @@ public interface IAppServices
     /// </summary>
     bool HasOcrLanguage(string language) => true;
     ITranslationModel Translation { get; }
+    bool NanoLocalEnabled => false;
+    bool NanoLocalInstalled => false;
+    Task PrepareNanoLocalAsync() => Task.CompletedTask;
+    ITextTranslator? MakeNanoLocalTranslator() => null;
+    void StopNanoLocal() { }
     /// <summary>Google Gemini çevirmeni; <paramref name="fallback"/> Gemini'ye ulaşılamayan satırları çevirir.</summary>
     ITextTranslator? MakeGeminiTranslator(string key, ITextTranslator? fallback) => null;
     /// <summary>Language-scoped Gemini instance; legacy test services can use the original overload.</summary>

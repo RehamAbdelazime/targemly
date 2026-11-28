@@ -78,6 +78,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         this.text = text;
         this.post = post;
         settings = settingsStore.Load();
+        if (services.NanoLocalEnabled) settings = settings with { Engine = TranslationEngine.NanoLocal, OnlineTranslation = false, SourceLanguage = "en", TargetLanguage = "ar" };
         // Migrate the COMPLETE existing JSON history before any bounded UI-history
         // write can discard older entries. Never overwrite cache, JSON or prompts.
         if (services.HistoryFile is { } historyFile)
@@ -152,7 +153,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         set
         {
             // Arabic Lite has one fixed translation chain, not a user-selectable engine.
-            value = value with { Engine = TranslationEngine.Gemini, OnlineTranslation = true, TargetLanguage = "ar" };
+            value = NanoLocalEnabled
+                ? value with { Engine = TranslationEngine.NanoLocal, OnlineTranslation = false, SourceLanguage = "en", TargetLanguage = "ar" }
+                : value with { Engine = TranslationEngine.Gemini, OnlineTranslation = true, TargetLanguage = "ar" };
             var old = settings;
             if (!Set(ref settings, value)) return;
             settingsStore.Save(value);
@@ -283,6 +286,17 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         try
         {
             RefreshTranslatorStatus();
+            if (NanoLocalEnabled)
+            {
+                if (!NanoLocalInstalled) return;
+                try { await services.PrepareNanoLocalAsync(); }
+                catch (TranslatorException error)
+                {
+                    services.StopNanoLocal();
+                    TranslatorStatus = error.Status;
+                    return;
+                }
+            }
             try { await StartServerAsync(); } catch { /* port açılamadıysa TV durumu "bekleniyor" kalır */ }
             server.SendStyle(settings.Style);
             SubtitlesPaused = false;
@@ -297,6 +311,11 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
 
             sleep.Begin();
             IsRunning = true;
+        }
+        catch
+        {
+            if (NanoLocalEnabled) services.StopNanoLocal();
+            throw;
         }
         finally
         {
@@ -320,6 +339,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         activeReader = null;
         screenWork?.Cancel();
         screenWork = null;
+        services.StopNanoLocal();
         if (DateTime.UtcNow < screenShownUntil) server.ClearScreen();
         screenShownUntil = default;
         SubtitlesPaused = false;

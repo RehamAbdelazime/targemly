@@ -12,6 +12,34 @@ namespace Targemly.App.Services;
 public sealed class LiveServices : IAppServices
 {
     public ITranslationModel Translation { get; } = new FallbackTranslationModel();
+    private readonly object nanoGate = new();
+    private NanoRuntime? nanoRuntime;
+    private static string NanoFolder => Path.Combine(AppContext.BaseDirectory, "nano");
+    private static string NanoModel => Path.Combine(NanoFolder, "model.gguf");
+    private static string NanoExe => Path.Combine(NanoFolder, "runtime", "llama-server.exe");
+    public bool NanoLocalEnabled => Environment.GetEnvironmentVariable("TARGEMLY_NANO") == "1";
+    public bool NanoLocalInstalled => File.Exists(NanoModel) && File.Exists(NanoExe);
+    public Task PrepareNanoLocalAsync()
+    {
+        lock (nanoGate)
+        {
+            if (!NanoLocalInstalled) throw new TranslatorException(TranslatorStatus.NeedsDownload);
+            nanoRuntime ??= new NanoRuntime(NanoExe, NanoModel, Environment.GetEnvironmentVariable("TARGEMLY_NANO_DEVICE") ?? "Vulkan0");
+            return nanoRuntime.PrepareAsync();
+        }
+    }
+    public ITextTranslator? MakeNanoLocalTranslator()
+    {
+        lock (nanoGate) return nanoRuntime is null ? null : new NanoTranslator(nanoRuntime, () => CommunityPatchManager.Shared.PlayedGameTitle ?? ActiveGameTitle.Current());
+    }
+    public void StopNanoLocal()
+    {
+        lock (nanoGate)
+        {
+            nanoRuntime?.Dispose();
+            nanoRuntime = null;
+        }
+    }
     // Automatic last-resort GTX is used only after BOTH Gemini models fail.
     // Its lower-quality results never enter the Gemini cache or impersonate Gemini output.
     public ITextTranslator? MakeGeminiTranslator(string key, ITextTranslator? fallback) =>

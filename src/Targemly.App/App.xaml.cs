@@ -99,6 +99,6 @@ public partial class App : Application
         MainWindow = window;
         window.Show();
         // Güçlü okuyucunun modelleri kurulumda yok; ilk açılışta arka planda iner.
-        LiveServices.DownloadReaderModelsInBackground();
+        if (!controller.NanoLocalEnabled) LiveServices.DownloadReaderModelsInBackground();
     }
 }

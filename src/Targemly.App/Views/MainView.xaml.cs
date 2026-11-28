@@ -132,7 +132,15 @@ public partial class MainView : UserControl
                 "Gemini API key required", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        if (controller.IsStarting) return;
+        if (controller.NanoLocalEnabled && !controller.NanoLocalInstalled)
+        {
+            UiText.Show("Nano model or native runtime is missing. Use the Nano Alpha packaging script.", "Nano Local", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
         await controller.StartAsync();
+        if (controller.NanoLocalEnabled && !controller.IsRunning)
+            UiText.Show("Nano could not start. Check the selected Vulkan device and free GPU memory. No cloud fallback was used.", "Nano Local", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     // --- Sekme Yönetimi ---

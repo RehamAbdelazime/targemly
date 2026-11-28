@@ -110,7 +110,7 @@ public partial class MainView
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            wizardStep = 2;
+            wizardStep = controller.NanoLocalEnabled ? 3 : 2;
             SetWizardStep();
             return;
         }
@@ -188,7 +188,7 @@ public partial class MainView
     private void OnWizardBack(object sender, RoutedEventArgs e)
     {
         if (wizardStep <= 1) return;
-        wizardStep--;
+        wizardStep = controller.NanoLocalEnabled && wizardStep == 3 ? 1 : wizardStep - 1;
         SetWizardStep();
     }
 
@@ -228,7 +228,7 @@ public partial class MainView
         SummarySource.Text = settings.VideoSource == VideoSourceType.CaptureCard
             ? (string.IsNullOrWhiteSpace(settings.CaptureCardDeviceName) ? "OBS / capture window" : "USB / HDMI capture card")
             : "Desktop / OBS window";
-        SummaryKey.Text = controller.HasGeminiKey ? UiText.L("المفتاح محفوظ") : UiText.L("المفتاح مطلوب");
+        SummaryKey.Text = controller.NanoLocalEnabled ? "Nano Local (Offline)" : controller.HasGeminiKey ? UiText.L("المفتاح محفوظ") : UiText.L("المفتاح مطلوب");
         SummaryObs.Text = controller.OverlayClients > 0 ? UiText.L("متصل") : UiText.L("غير متصل");
     }
 

@@ -65,6 +65,7 @@ public partial class MainView
     private void ApplyControllerChange(string? propertyName)
     {
         if (propertyName is nameof(AppController.IsRunning) 
+            or nameof(AppController.IsStarting)
             or nameof(AppController.TranslatorStatus) 
             or nameof(AppController.ModelInstalled)
             or nameof(AppController.SessionState)
@@ -122,6 +123,7 @@ public partial class MainView
     {
         if (ObsText != null) ObsText.Text = $"http://127.0.0.1:{controller.ServerPort}/obs";
         var running = controller.IsRunning;
+        Toggle.IsEnabled = !controller.IsStarting;
         Toggle.Background = new SolidColorBrush(Color.FromRgb(128, 221, 242));
         ToggleGlyph.Text = running ? "■" : "▶";
         ToggleText.Text = running ? UiText.L("إيقاف الترجمة") : UiText.L("بدء الترجمة");
@@ -193,7 +195,9 @@ public partial class MainView
         (HomePcText.Text, HomePcDot.Fill) = running ? (UiText.L("بيترجم"), green) : (UiText.L("جاهز"), idle);
         bool obsConnected = controller.OverlayClients > 0;
         (HomeObsText.Text, HomeObsDot.Fill) = obsConnected ? (UiText.L("متصل"), green) : (UiText.L("غير متصل"), idle);
-        HomeHint.Text = UiText.L(running && controller.Settings.Engine == TranslationEngine.Gemini && controller.TranslatorStatus != TranslatorStatus.Ready
+        HomeHint.Text = controller.NanoLocalEnabled
+            ? (controller.IsStarting ? "Nano Local — loading model…" : controller.TranslatorStatus != TranslatorStatus.Ready ? "Nano Local — unavailable. Check model/runtime and GPU memory." : running ? "Nano Local — offline translation active." : "Nano Local — ready to start (no API key).")
+            : UiText.L(running && controller.Settings.Engine == TranslationEngine.Gemini && controller.TranslatorStatus != TranslatorStatus.Ready
             ? "Gemini is unavailable. Check API limits under Settings → Translation."
             : !running && controller.Settings.Engine == TranslationEngine.Gemini && !controller.HasGeminiKey
             ? "Gemini needs an API key. Open Settings → Translation."

@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Targemly.Core;
+
+namespace Targemly.Translation;
+
+/// <summary>One owned, authenticated loopback llama.cpp process per capture session.
+/// Never contacts a cloud provider or launches a second model.</summary>
+public sealed class NanoRuntime : IDisposable
+{
+    private readonly string executable, model, device;
+    private readonly object gate = new();
+    private readonly SemaphoreSlim serial = new(1, 1);
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+    { Timeout = Timeout.InfiniteTimeSpan };
+    private Process? process;
+    private Uri? endpoint;
+    private string? apiKey;
+    private bool disposed, ready;
+
+    public NanoRuntime(string executable, string model, string device)
+    {
+        this.executable = Path.GetFullPath(executable);
+        this.model = Path.GetFullPath(model);
+        this.device = device;
+    }
+
+    private void Launch()
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (process is not null) return;
+            if (!File.Exists(executable) || !File.Exists(model))
+                throw new TranslatorException(TranslatorStatus.NeedsDownload);
+
+            // Allocate a loopback port, then hand it to llama.cpp. A binding race fails closed:
+            // our random API key will not authenticate against an unrelated service.
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            endpoint = new Uri($"http://127.0.0.1:{port}/");
+            apiKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            var start = new ProcessStartInfo(executable)
+            {
+                WorkingDirectory = Path.GetDirectoryName(executable)!,
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            foreach (var arg in new[] { "-m", model, "--host", "127.0.0.1", "--port", port.ToString(),
+                "--api-key", apiKey, "--device", device, "-ngl", "99", "--fit", "off", "-c", "512",
+                "-np", "1", "-t", "2", "-tb", "2", "-b", "128", "-ub", "64", "--cache-ram", "0",
+                "--no-context-shift", "--jinja", "--reasoning-effort", "low", "--log-verbosity", "2" })
+                start.ArgumentList.Add(arg);
+            process = new Process { StartInfo = start };
+            // Drain both streams, but don't retain subtitle text or the auth token in logs.
+            process.OutputDataReceived += (_, _) => { };
+            process.ErrorDataReceived += (_, _) => { };
+            if (!process.Start()) throw new InvalidOperationException("Native server did not start.");
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+        }
+    }
+
+    private HttpRequestMessage Request(HttpMethod method, string path)
+    {
+        var request = new HttpRequestMessage(method, new Uri(endpoint!, path));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        return request;
+    }
+
+    private void RequireRunning()
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (process is null || process.HasExited)
+                throw new TranslatorException(TranslatorStatus.EngineFailed);
+        }
+    }
+
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        bool entered = false;
+        try
+        {
+            await serial.WaitAsync(ct).ConfigureAwait(false);
+            entered = true;
+            Launch();
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                RequireRunning();
+                try
+                {
+                    using var req = Request(HttpMethod.Get, "health");
+                    using var response = await http.SendAsync(req, ct).ConfigureAwait(false);
+                    if (response.IsSuccessStatusCode)
+                    {
+                        // Verify the exact short template with our authenticated endpoint before use.
+                        var probe = NanoPrompt.Build("Hello.");
+                        using var templateReq = Request(HttpMethod.Post, "apply-template");
+                        templateReq.Content = JsonContent.Create(new {
+                            messages = new[] { new { role = "user", content = probe } },
+                            chat_template_kwargs = new { reasoning_effort = "low", default_system_prompt = "" }
+                        });
+                        using var result = await http.SendAsync(templateReq, ct).ConfigureAwait(false);
+                        result.EnsureSuccessStatusCode();
+                        using var json = JsonDocument.Parse(await result.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                        if (json.RootElement.GetProperty("prompt").GetString() != NanoPrompt.ExpectedTemplate(probe))
+                            throw new TranslatorException(TranslatorStatus.EngineFailed);
+                        ready = true;
+                        return;
+                    }
+                    if (response.StatusCode is not HttpStatusCode.ServiceUnavailable)
+                        throw new TranslatorException(TranslatorStatus.EngineFailed);
+                }
+                catch (HttpRequestException) { }
+                await Task.Delay(250, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (TranslatorException) { throw; }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or IOException or JsonException or KeyNotFoundException)
+        {
+            throw new TranslatorException(TranslatorStatus.EngineFailed, error);
+        }
+        finally { if (entered) serial.Release(); }
+    }
+
+    public async Task<string> TranslateAsync(string prompt, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        bool entered = false;
+        try
+        {
+            await serial.WaitAsync(ct).ConfigureAwait(false);
+            entered = true;
+            RequireRunning();
+            if (!ready) throw new TranslatorException(TranslatorStatus.EngineFailed);
+            using var req = Request(HttpMethod.Post, "v1/chat/completions");
+            req.Content = JsonContent.Create(new {
+                messages = new[] { new { role = "user", content = prompt } },
+                chat_template_kwargs = new { reasoning_effort = "low", default_system_prompt = "" },
+                max_tokens = 128, temperature = 0, top_k = 1, top_p = 1, min_p = 0,
+                repeat_penalty = 1, seed = 42, stream = false, cache_prompt = false
+            });
+            using var response = await http.SendAsync(req, ct).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            return NanoPrompt.ReadAnswer(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (TranslatorException) { throw; }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or InvalidOperationException or JsonException or KeyNotFoundException)
+        { throw new TranslatorException(TranslatorStatus.EngineFailed, error); }
+        finally { if (entered) serial.Release(); }
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            lifetime.Cancel();
+            http.Dispose();
+            if (process is { } owned)
+            {
+                try { if (!owned.HasExited) { owned.Kill(entireProcessTree: true); owned.WaitForExit(3000); } }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+                { SubtitleLog.Write("Nano process stop failed: " + e.GetType().Name); }
+                finally { owned.Dispose(); }
+            }
+        }
+    }
+}

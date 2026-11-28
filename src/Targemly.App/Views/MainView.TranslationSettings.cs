@@ -28,6 +28,7 @@ public partial class MainView
 {
     private async void OnGeminiSave(object sender, RoutedEventArgs e)
     {
+        if (controller.NanoLocalEnabled) return;
         var key = GeminiKeyInput.Password?.Trim();
         if (string.IsNullOrWhiteSpace(key))
         {

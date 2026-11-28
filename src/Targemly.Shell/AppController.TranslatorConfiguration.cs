@@ -17,6 +17,8 @@ public sealed partial class AppController
 {
     private ITextTranslator MakeTranslator()
     {
+        if (NanoLocalEnabled)
+            return services.MakeNanoLocalTranslator() ?? new UnavailableTranslator(TranslatorStatus.EngineFailed);
         if (store.Load<string>(StoreKeys.GeminiKey) is { Length: > 0 } key &&
             services.MakeGeminiTranslator(key, null, settings.SourceLanguage, settings.TargetLanguage) is { } gemini)
             return gemini;
@@ -25,11 +27,14 @@ public sealed partial class AppController
     }
 
     /// <summary>Kayıtlı bir Google Gemini anahtarı var mı.</summary>
+    public bool NanoLocalEnabled => services.NanoLocalEnabled;
+    public bool NanoLocalInstalled => services.NanoLocalInstalled;
     public bool HasGeminiKey => store.Load<string>(StoreKeys.GeminiKey) is { Length: > 0 };
 
     /// <summary>Gemini anahtarını dener; geçerliyse kaydeder ve Gemini'yi aktif model yapar.</summary>
     public async Task<OnlineKeyCheck> SetGeminiKeyAsync(string key)
     {
+        if (NanoLocalEnabled) return new OnlineKeyCheck(OnlineKeyState.ModelRejected);
         key = key.Trim();
         var check = await services.CheckGeminiKeyAsync(key);
         if (check.State is OnlineKeyState.Valid or OnlineKeyState.QuotaExceeded)
@@ -54,6 +59,11 @@ public sealed partial class AppController
 
     private void RefreshTranslatorStatus()
     {
+        if (NanoLocalEnabled)
+        {
+            TranslatorStatus = NanoLocalInstalled ? TranslatorStatus.Ready : TranslatorStatus.NeedsDownload;
+            return;
+        }
         TranslatorStatus = settings.Engine == TranslationEngine.Gemini && !HasGeminiKey
             ? TranslatorStatus.EngineFailed : TranslatorStatus.Ready;
     }
