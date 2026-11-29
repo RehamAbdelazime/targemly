@@ -50,6 +50,67 @@ Check(stable.HasPendingCandidate, "Incomplete read pending");
 Check(stable.Feed("I need a minute", freshObservation: false).Kind == StabilizerKind.None, "Cached OCR is not a second observation");
 Check(stable.Feed("I need a minute", freshObservation: true).Kind == StabilizerKind.Translate, "Second fresh read confirms");
 Check(!stable.HasPendingCandidate, "Confirmed source no longer pending");
+// Replay the reported typewriter OCR fragments with a deterministic clock.
+// Growing prefixes must not be accepted as separate complete captions.
+long revealClock = 0;
+var progressive = new SubtitleStabilizer(clock: () => revealClock) { AdaptiveProgressiveText = true };
+foreach (var (at, fragment) in new (long, string)[]
+{
+    (0, "ltls the re"),
+    (193, "ltls the remot"),
+    (372, "ltls the remote to"),
+    (545, "ltls the remote to my d"),
+    (627, "Itis the remote to my dad'"),
+    (745, "Itis the remote to my dad's T"),
+})
+{
+    revealClock = at;
+    Check(progressive.Feed(fragment).Kind == StabilizerKind.None, "Growing OCR fragment not published: " + fragment);
+}
+revealClock = 850;
+var completedReveal = progressive.Feed("Itis the remote to my dad's TV.");
+Check(completedReveal == StabilizerAction.Translate("Itis the remote to my dad's TV."), "Complete remote caption immediately accepted");
+revealClock = 920;
+Check(progressive.Feed("Itis the remote to my dad's T").Kind == StabilizerKind.None, "Clipped TV reread cannot replace full caption");
+revealClock = 1000;
+Check(progressive.Feed("Itis the remote to my dad's TV.").Kind == StabilizerKind.None, "Complete remote caption not duplicated");
+
+progressive.Reset();
+revealClock = 2000;
+Check(progressive.Feed("Stay close to me u").Kind == StabilizerKind.None, "Stay close prefix held");
+revealClock = 2150;
+Check(progressive.Feed("Stay close to me until t").Kind == StabilizerKind.None, "Growing last word resets quiet timer");
+revealClock = 2250;
+Check(progressive.Feed("Stay close to me until then, ok?") ==
+    StabilizerAction.Translate("Stay close to me until then, ok?"), "Stay close complete caption immediately accepted");
+
+// A game without terminal punctuation is still supported; no infinite wait.
+progressive.Reset();
+revealClock = 3000;
+Check(progressive.Feed("I need a minute").Kind == StabilizerKind.None, "Unpunctuated candidate starts waiting");
+revealClock = 3100;
+Check(progressive.Feed("I need a minute").Kind == StabilizerKind.None, "Repeated frame before quiet interval is held");
+revealClock = 3280;
+Check(progressive.Feed("I need a minute", freshObservation: false).Kind == StabilizerKind.None, "Cached OCR cannot release quiet candidate");
+Check(progressive.Feed("I need a minute").Kind == StabilizerKind.Translate, "Stable unpunctuated line released after quiet interval");
+
+progressive.Reset();
+revealClock = 4000;
+Check(progressive.Feed("Hello there.").Kind == StabilizerKind.Translate, "Ordinary complete caption still fast path");
+
+// A slow reveal can pause longer than the quiet interval. If the partial line
+// was already sent, the completed word must be accepted, not WorseReread.
+progressive.Reset();
+revealClock = 5000;
+progressive.Feed("Itis the remote to my dad's T");
+revealClock = 5280;
+Check(progressive.Feed("Itis the remote to my dad's T").Kind == StabilizerKind.Translate, "Quiet partial fallback");
+revealClock = 5350;
+Check(progressive.Feed("Itis the remote to my dad's TV.") ==
+    StabilizerAction.Translate("Itis the remote to my dad's TV."), "Last word completion overrides fuzzy deduplication");
+Check(TextMatch.IsProgressiveExtension("Itis the remote to my dad's TV.", "Itis the remote to my dad's T"), "Character-level extension");
+Check(!TextMatch.IsProgressiveExtension("Go now. Go away.", "Go now."), "Completed prior sentence is not a progressive prefix");
+
 var pendingScheduler = new ReadScheduler(maxReuse: 4, maxReuseMs: 550, clock: () => now, maxPendingReuseMs: 120);
 pendingScheduler.Plan([0]);
 pendingScheduler.Record("I need a minute");

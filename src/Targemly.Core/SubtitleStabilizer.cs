@@ -62,6 +62,11 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
     public const int GarbledStableMs = 700;
     private const int HistorySize = 5;
 
+    // A punctuation-free caption can still be complete. Wait only for a short
+    // quiet interval, not for punctuation that a game may never render.
+    public const int UnfinishedQuietMs = 280;
+    public bool AdaptiveProgressiveText { get; set; }
+
     private readonly Func<long> now = clock ?? (() => Environment.TickCount64);
 
     /// <summary>İngilizcede tek başına geçen kısa sözcükler; bunların dışındaki 1–2 harflik parçalar OCR çöpüdür.</summary>
@@ -126,7 +131,8 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
 
     /// <summary>Son <see cref="Feed"/> çağrısında bırakılan satır (günlük için); her çağrıda sıfırlanır.</summary>
     public StabilizerNote? Note { get; private set; }
-    public bool HasPendingCandidate => candidate.Length >= 3 && !IsSame(candidate, sent);
+    public bool HasPendingCandidate => candidate.Length >= 3 &&
+        (!IsSame(candidate, sent) || (AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(candidateRaw, sentRaw)));
 
     /// <param name="signature">Karenin bölge izi (<see cref="RegionCropper.Signature"/>); verilmezse boş okuma hep kalkma sayılır.</param>
     /// <param name="box">Okunan yazının bölgedeki yeri (bölgenin kenarlarına oranla).</param>
@@ -155,9 +161,18 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
 
         emptySince = null;
         goneSince = null;
-        if (TextMatch.IsSimilar(text, candidate, similarity))
+        // Fuzzy similarity is useful for deduplication, but it must never
+        // count two growing fragments as two confirmations of a finished line.
+        bool sameCandidate = AdaptiveProgressiveText
+            ? text == candidate
+            : TextMatch.IsSimilar(text, candidate, similarity);
+        if (sameCandidate)
         {
-            if (freshObservation) candidateCount++;
+            if (freshObservation)
+            {
+                candidateCount++;
+                if (AdaptiveProgressiveText) candidateRaw = rawText.Trim();
+            }
         }
         else
         {
@@ -176,7 +191,21 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
             ? candidateCount >= stableFrames && time - candidateSince >= GarbledStableMs
             : candidateCount >= stableFrames || (EndsSentence(rawText) && (!cleanFastPathOnly || LooksClean(rawText))));
         // Gönderilenin gürültülü yeniden okuması yeni satır değildir; TV'de aynı cümle iki kez görünmesin.
-        if (IsSame(text, sent))
+        bool extendsSent = AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(rawText, sentRaw);
+        if (AdaptiveProgressiveText && !EndsSentence(rawText))
+        {
+            // Reset candidateSince on each actual change. Cached OCR must not
+            // release the candidate, even if the wall-clock interval elapsed.
+            ready &= time - candidateSince >= UnfinishedQuietMs;
+        }
+        if (!extendsSent && IsSame(text, sent))
+        {
+            Remember(signature, box);
+            return StabilizerAction.None;
+        }
+        // Do not replace a longer visible caption with its clipped prefix.
+        if (AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(sentRaw, rawText) &&
+            TextMatch.IsSimilar(text, TextMatch.Normalize(sentRaw), 0.65))
         {
             Remember(signature, box);
             return StabilizerAction.None;
@@ -189,7 +218,7 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         garbledPending = "";
         // Aynı cümlenin bir iki sözcüğü başka okunmuş, daha iyi olmayan okuması da yeni satır değildir; çevrilseydi TV'de
         // aynı cümlenin iki üç çevirisi üst üste dururdu. Daha çok sözcük okuyan okuma yeniden çevrilir (TV yerine koyar).
-        if (sentRaw.Length > 0 && TextMatch.IsWorseReread(rawText, sentRaw))
+        if (!extendsSent && sentRaw.Length > 0 && TextMatch.IsWorseReread(rawText, sentRaw))
         {
             Note = new StabilizerNote(StabilizerNoteKind.WorseReread, rawText.Trim());
             Remember(signature, box);
@@ -197,7 +226,8 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         }
 
         // Az önce kalkan satır geri geldiyse okuma birkaç kare kaçmıştır: çevirisi yeniden gösterilir, yeniden çevrilmez.
-        var index = history.FindLastIndex(h => time - h.LeftAt <= RestoreWithinMs && IsSame(text, h.Rows));
+        var index = history.FindLastIndex(h => time - h.LeftAt <= RestoreWithinMs && IsSame(text, h.Rows) &&
+            !(AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(rawText, h.Raw)));
         if (index >= 0)
         {
             var back = history[index];
@@ -212,7 +242,7 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
 
         LeaveScreen(time);
         forgotten = "";
-        sentRaw = cleanFastPathOnly ? candidateRaw : rawText.Trim();
+        sentRaw = cleanFastPathOnly && !AdaptiveProgressiveText ? candidateRaw : rawText.Trim();
         sent = TextMatch.NormalizeRows(sentRaw);
         Remember(signature, box);
         return StabilizerAction.Translate(sentRaw);

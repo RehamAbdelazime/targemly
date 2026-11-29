@@ -24,6 +24,11 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// </summary>
     public bool PreferCurrentSubtitle { get; set; }
     public bool RequireFreshOcrConfirmation { get; set; }
+    public bool AdaptiveProgressiveText
+    {
+        get => stabilizer.AdaptiveProgressiveText;
+        set => stabilizer.AdaptiveProgressiveText = value;
+    }
     public int SupersedeSlowRequestAfterMs { get; set; } = 800;
 
     /// <summary>
@@ -651,7 +656,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             pending.Enqueue(request, PreferCurrentSubtitle && current.LeftAt is not null, Write);
             // Süren çeviri bu cümlenin yarım okumasınınsa (daktilo efekti) beklenmez: bırakılır, tamamı hemen çevrilir.
             // İptal en sonda: sıra iptalle aynı iş parçacığında ilerleyebilir, yeni satır o zaman sırada olmalı.
-            if (!current.Superseded && current.Session == session && TextMatch.IsGrowth(source, current.Source))
+            if (!current.Superseded && current.Session == session && (TextMatch.IsGrowth(source, current.Source) ||
+                (AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(source, current.Source))))
             {
                 Write(current, $"bırakıldı: uzamış okuması geldi (#{request.Number})");
                 current.Superseded = true;
@@ -676,7 +682,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     private bool RevisesShown(string source)
     {
         if (LastPair is not { } shown) return false;
-        if (TextMatch.IsRevision(source, shown.Source)) return true;
+        if (TextMatch.IsRevision(source, shown.Source) ||
+            (AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(source, shown.Source))) return true;
         // Önce adsız okunup sonra konuşmacı adıyla gelen satır aynı satırın düzelmiş hâlidir ("I know!" ardından
         // "Ganke: I know!"): TV'de öncekinin üstüne yığılmaz, yerine geçer.
         return source.Split('\n').Length == 1 && WithoutSpeaker(source) is { } bare &&

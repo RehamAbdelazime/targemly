@@ -486,6 +486,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
                 maxEmptyReuseMs: NanoLocalEnabled ? 300 : int.MaxValue,
                 compareToLastRead: NanoLocalEnabled, maxPendingReuseMs: NanoLocalEnabled ? 120 : int.MaxValue), synchronizeWithVisibleText: true);
         built.RequireFreshOcrConfirmation = NanoLocalEnabled;
+        // Nano is fast enough to wait for the real source rather than translate
+        // every intermediate typewriter fragment. Other engines retain their policy.
+        built.AdaptiveProgressiveText = NanoLocalEnabled;
         built.PairShown += liveTranslator.CommitAcceptedSubtitle;
         // Do NOT attach legacy community packs (they contain other languages).
         // No seeded phrases or hardcoded dialogue shortcuts run in the live path.

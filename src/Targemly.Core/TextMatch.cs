@@ -141,6 +141,20 @@ public static class TextMatch
         return StartsWith(x, y) || (y.Count >= 2 && EndsWith(x, y));
     }
 
+    /// <summary>
+    /// A still-unfinished line gains characters, including within its last word.
+    /// Unlike fuzzy similarity, this recognizes T -> TV and dad' -> dad's TV.
+    /// Completed sentences are not treated as progressive prefixes of new dialogue.
+    /// </summary>
+    internal static bool IsProgressiveExtension(string newer, string older)
+    {
+        if (SubtitleStabilizer.EndsSentence(older)) return false;
+        var prefix = Normalize(older);
+        var next = Normalize(newer);
+        return prefix.Length >= 3 && next.Length > prefix.Length &&
+            next.StartsWith(prefix, StringComparison.Ordinal);
+    }
+
     private static bool StartsWith(List<string> words, List<string> part) => words.Take(part.Count).SequenceEqual(part);
 
     private static bool EndsWith(List<string> words, List<string> part) => words.Skip(words.Count - part.Count).SequenceEqual(part);
