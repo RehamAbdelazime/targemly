@@ -340,8 +340,13 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             tcp.NoDelay = true;
             var stream = tcp.GetStream();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var requestLine = await ReadRequestLine(stream, timeout.Token);
-            var parts = requestLine?.Split(' ') ?? [];
+            var headers = await ReadHeaders(stream, timeout.Token);
+            if (headers is null || !HasLocalHost(headers, ((IPEndPoint)tcp.Client.LocalEndPoint!).Port))
+            {
+                await RespondAndClose(tcp, "400 Bad Request");
+                return;
+            }
+            var parts = headers[0].Split(' ');
             var method = parts.Length > 0 ? parts[0] : "";
             var target = parts.Length > 1 ? parts[1] : "";
             var path = target.Split('?')[0];
@@ -367,7 +372,7 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
     }
 
     /// <summary>Başlıkların sonuna (boş satır) kadar okur, ilk satırı döner. 64 KB'yi aşan istek kapatılır.</summary>
-    private static async Task<string?> ReadRequestLine(Stream stream, CancellationToken cancellationToken)
+    private static async Task<string[]?> ReadHeaders(Stream stream, CancellationToken cancellationToken)
     {
         var buffer = new byte[8192];
         using var head = new MemoryStream();
@@ -378,9 +383,27 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             head.Write(buffer, 0, count);
             var text = Encoding.ASCII.GetString(head.GetBuffer(), 0, (int)head.Length);
             var end = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-            if (end >= 0) return text[..text.IndexOf("\r\n", StringComparison.Ordinal)];
+            if (end >= 0) return end <= 65536 ? text[..end].Split("\r\n") : null;
         }
         return null;
+    }
+
+    // A DNS-rebound website can reach loopback with its own Host header.
+    // Accept only local browser addresses; no CORS or remote binding is enabled.
+    internal static bool HasLocalHost(string[] headers, int port)
+    {
+        string? host = null;
+        foreach (var line in headers.Skip(1))
+        {
+            int colon = line.IndexOf(':');
+            if (colon <= 0 || !line[..colon].Trim().Equals("Host", StringComparison.OrdinalIgnoreCase)) continue;
+            if (host is not null) return false;
+            host = line[(colon + 1)..].Trim();
+        }
+        return host is not null && (host.Equals($"localhost:{port}", StringComparison.OrdinalIgnoreCase) ||
+            host.Equals($"127.0.0.1:{port}", StringComparison.Ordinal) ||
+            host.Equals($"[::1]:{port}", StringComparison.Ordinal) ||
+            (port == 80 && (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host == "127.0.0.1")));
     }
 
     private static async Task RespondAndClose(TcpClient tcp, byte[] data, string type)

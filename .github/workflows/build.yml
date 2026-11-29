@@ -15,10 +15,35 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Audit direct and transitive NuGet dependencies
+        shell: pwsh
+        run: |
+          dotnet restore src/Targemly.App/Targemly.App.csproj -r win-x64 -p:NuGetAudit=true -p:NuGetAuditMode=all
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency audit restore failed.' }
+          dotnet list src/Targemly.App/Targemly.App.csproj package --vulnerable --include-transitive --format json > dependency-audit.json
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency audit failed.' }
+          $report = Get-Content dependency-audit.json -Raw | ConvertFrom-Json
+          $findings = @($report.projects | ForEach-Object { $_.frameworks } | ForEach-Object { @($_.topLevelPackages) + @($_.transitivePackages) } | Where-Object { $_.vulnerabilities })
+          foreach ($finding in $findings) {
+            foreach ($advisory in $finding.vulnerabilities) {
+              Write-Host "$($finding.id) $($finding.resolvedVersion): $($advisory.severity) $($advisory.advisoryurl)"
+              if ($advisory.severity -in @('High', 'Critical')) { Write-Warning "Review high/critical vulnerability before merging." }
+            }
+          }
+          Write-Host "Packages with reported vulnerabilities: $($findings.Count)"
+      - name: Upload dependency audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NuGet-dependency-audit
+          path: dependency-audit.json
+          if-no-files-found: warn
       - name: Nano prompt and response smoke checks
         shell: pwsh
         run: dotnet run --project tests/Targemly.Nano.Smoke/Targemly.Nano.Smoke.csproj -c Release

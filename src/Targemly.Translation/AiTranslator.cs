@@ -384,9 +384,9 @@ public sealed class AiTranslator : ISpeakerAwareTranslator, IOnlineTranslator, I
     public static readonly TimeSpan LocalTestTimeout = TimeSpan.FromSeconds(90);
 
     // Kısa zaman aşımı: altyazı birkaç saniye ekranda kalır, geç gelen çeviri işe yaramaz.
-    private static readonly Lazy<HttpClient> SharedClient = new(() => new HttpClient { Timeout = AiTranslator.Timeout });
-    private static readonly Lazy<HttpClient> LocalClient = new(() => new HttpClient { Timeout = LocalTimeout });
-    private static readonly Lazy<HttpClient> LocalTestClient = new(() => new HttpClient { Timeout = LocalTestTimeout });
+    private static readonly Lazy<HttpClient> SharedClient = new(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = AiTranslator.Timeout });
+    private static readonly Lazy<HttpClient> LocalClient = new(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = LocalTimeout });
+    private static readonly Lazy<HttpClient> LocalTestClient = new(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = LocalTestTimeout });
 
     /// <summary>Hizmete uygun zaman aşımıyla paylaşılan istemci.</summary>
     public static HttpClient ClientFor(AiProvider provider) => provider.IsLocal() ? LocalClient.Value : SharedClient.Value;
@@ -395,7 +395,7 @@ public sealed class AiTranslator : ISpeakerAwareTranslator, IOnlineTranslator, I
     public static readonly TimeSpan ScreenTimeout = TimeSpan.FromSeconds(30);
     /// <summary>Bir istekte giden en çok parça; kalabalık ekran birkaç isteğe bölünür.</summary>
     public const int ScreenBatch = 40;
-    private static readonly Lazy<HttpClient> ScreenClient = new(() => new HttpClient { Timeout = ScreenTimeout });
+    private static readonly Lazy<HttpClient> ScreenClient = new(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = ScreenTimeout });
 
     private readonly string _key;
     private readonly ITextTranslator? _fallback;

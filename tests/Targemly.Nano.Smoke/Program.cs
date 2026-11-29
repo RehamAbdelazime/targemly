@@ -189,7 +189,7 @@ using (var server = new SubtitleServer(port: 0, pingInterval: TimeSpan.FromMinut
     using var tcp = new System.Net.Sockets.TcpClient();
     await tcp.ConnectAsync(System.Net.IPAddress.Loopback, port);
     using var stream = tcp.GetStream();
-    await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes("GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+    await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"GET /events HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"));
     using var lines = new StreamReader(stream);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
     async Task<string> NextEvent()
@@ -394,6 +394,10 @@ try
     Check(rejectedSize && !File.Exists(modelPath), "Oversized response cannot be installed");
 }
 finally { Directory.Delete(modelDirectory, recursive: true); }
+Check(SubtitleServer.HasLocalHost(["GET /obs HTTP/1.1", "Host: localhost:8791"], 8791), "Local OBS host accepted");
+Check(!SubtitleServer.HasLocalHost(["GET /events HTTP/1.1", "Host: example.invalid:8791"], 8791), "Foreign host rejected");
+Check(!SubtitleServer.HasLocalHost(["GET /events HTTP/1.1", "Host: localhost:8791", "Host: example.invalid"], 8791), "Duplicate Host rejected");
+Check(!SubtitleServer.HasLocalHost(["GET /events HTTP/1.1", "Host: localhost:8792"], 8791), "Wrong port rejected");
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

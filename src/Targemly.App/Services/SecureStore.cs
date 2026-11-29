@@ -54,7 +54,8 @@ public sealed class SecureStore(string path)
         try
         {
             var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), Entropy, DataProtectionScope.CurrentUser);
-            return JsonNode.Parse(plain) as JsonObject ?? [];
+            try { return JsonNode.Parse(plain) as JsonObject ?? []; }
+            finally { CryptographicOperations.ZeroMemory(plain); }
         }
         catch (Exception error) when (error is CryptographicException or JsonException)
         {
@@ -66,7 +67,10 @@ public sealed class SecureStore(string path)
     private void WriteAll(JsonObject all)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var cipher = ProtectedData.Protect(Encoding.UTF8.GetBytes(all.ToJsonString()), Entropy, DataProtectionScope.CurrentUser);
+        var plain = JsonSerializer.SerializeToUtf8Bytes(all);
+        byte[] cipher;
+        try { cipher = ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser); }
+        finally { CryptographicOperations.ZeroMemory(plain); }
         var temporary = path + ".tmp";
         File.WriteAllBytes(temporary, cipher);
         File.Move(temporary, path, overwrite: true);

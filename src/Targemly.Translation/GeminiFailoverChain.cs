@@ -20,10 +20,10 @@ public static class GeminiFailoverChain
     public static readonly TimeSpan BackupScreenTimeout = TimeSpan.FromSeconds(18);
 
     // Reused HTTP connections; using two clients lets each model have its own deadline.
-    private static readonly Lazy<HttpClient> PrimaryClient = new(() => new HttpClient { Timeout = PrimaryLineTimeout });
-    private static readonly Lazy<HttpClient> BackupClient = new(() => new HttpClient { Timeout = BackupLineTimeout });
-    private static readonly Lazy<HttpClient> PrimaryScreenClient = new(() => new HttpClient { Timeout = PrimaryScreenTimeout });
-    private static readonly Lazy<HttpClient> BackupScreenClient = new(() => new HttpClient { Timeout = BackupScreenTimeout });
+    private static readonly Lazy<HttpClient> PrimaryClient = new(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = PrimaryLineTimeout });
+    private static readonly Lazy<HttpClient> BackupClient = new(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = BackupLineTimeout });
+    private static readonly Lazy<HttpClient> PrimaryScreenClient = new(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = PrimaryScreenTimeout });
+    private static readonly Lazy<HttpClient> BackupScreenClient = new(() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = BackupScreenTimeout });
 
     public static AiTranslator Create(string key, string cacheDirectory, string sourceLanguage, string targetLanguage,
                                       Func<string?>? game = null, bool allowLegacyFallbacks = true) =>
@@ -52,8 +52,8 @@ public static class GeminiFailoverChain
             ? new GoogleGtxTranslator(sourceLanguage, targetLanguage, GtxTotalTimeout) : null);
         if (options.Enabled && LocalAiServer.Create(options.Endpoint, options.Model) is { } server)
         {
-            var localTransport = localHttp ?? new HttpClient { Timeout = TimeSpan.FromMilliseconds(options.TimeoutMs) };
-            var localBatchTransport = localHttp ?? new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+            var localTransport = localHttp ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMilliseconds(options.TimeoutMs) };
+            var localBatchTransport = localHttp ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(12) };
             // No local result is ever stored under a Gemini cache namespace.
             var localCache = TranslationCache.Shared(cacheDirectory,
                 $"{AiTranslator.CacheKeyVersion}-{server.EngineId}", sourceLanguage, targetLanguage);
