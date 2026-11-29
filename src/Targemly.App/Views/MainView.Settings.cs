@@ -132,9 +132,7 @@ public partial class MainView
         }
 
         if (GeminiKeyInput != null) GeminiKeyInput.Password = string.Empty;
-        if (GeminiKeyStatus != null) GeminiKeyStatus.Text = controller.HasGeminiKey
-            ? UiText.L("API key: securely saved — no action needed")
-            : UiText.L("API key: not configured");
+        RefreshEngineControls();
 
 
 

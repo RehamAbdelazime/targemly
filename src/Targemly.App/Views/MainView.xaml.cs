@@ -109,6 +109,7 @@ public partial class MainView : UserControl
 
     private async void OnToggle(object sender, RoutedEventArgs e)
     {
+        if (nanoInstalling || engineKeyBusy || wizardBusy || controller.IsStarting) return;
         if (controller.IsRunning)
         {
             controller.Stop();
@@ -132,7 +133,15 @@ public partial class MainView : UserControl
                 "Gemini API key required", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        if (controller.IsStarting) return;
+        if (controller.NanoLocalEnabled && !controller.NanoLocalInstalled)
+        {
+            ShowSettings(TabModels);
+            return;
+        }
         await controller.StartAsync();
+        if (controller.NanoLocalEnabled && !controller.IsRunning)
+            UiText.Show(UiText.Key("engineNanoFailed"), UiText.Key("engineNano"), MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     // --- Sekme Yönetimi ---

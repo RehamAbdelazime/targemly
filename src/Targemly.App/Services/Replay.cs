@@ -74,7 +74,7 @@ public static class Replay
     {
         // Altyazı görünümü (yerleşim, boy, zemin) kullanıcınınkiyle aynı olsun diye ayar dosyasından okunur; dosyaya
         // hiçbir şey yazılmaz.
-        private UserSettings settings = new() { VideoSource = VideoSourceType.DesktopScreen, AutoRegion = true, Style = new FileSettingsStore().Load().Style };
+        private UserSettings settings = new() { Engine = TranslationEngine.Gemini, TranslationEngineChosen = true, VideoSource = VideoSourceType.DesktopScreen, AutoRegion = true, Style = new FileSettingsStore().Load().Style };
         public UserSettings Load() => settings;
         public void Save(UserSettings value) => settings = value;
     }

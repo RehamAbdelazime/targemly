@@ -12,6 +12,31 @@ namespace Targemly.App.Services;
 public sealed class LiveServices : IAppServices
 {
     public ITranslationModel Translation { get; } = new FallbackTranslationModel();
+    private readonly object nanoGate = new();
+    private NanoRuntime? nanoRuntime;
+    public bool SupportsNanoLocal => true;
+    public bool NanoLocalInstalled => NanoAssets.IsInstalled;
+    public Task PrepareNanoLocalAsync()
+    {
+        lock (nanoGate)
+        {
+            if (!NanoLocalInstalled) throw new TranslatorException(TranslatorStatus.NeedsDownload);
+            nanoRuntime ??= new NanoRuntime(NanoAssets.Executable, NanoAssets.Model, NanoAssets.Device());
+            return nanoRuntime.PrepareAsync();
+        }
+    }
+    public ITextTranslator? MakeNanoLocalTranslator()
+    {
+        lock (nanoGate) return nanoRuntime is null ? null : new NanoTranslator(nanoRuntime, () => CommunityPatchManager.Shared.PlayedGameTitle ?? ActiveGameTitle.Current());
+    }
+    public void StopNanoLocal()
+    {
+        lock (nanoGate)
+        {
+            nanoRuntime?.Dispose();
+            nanoRuntime = null;
+        }
+    }
     // Automatic last-resort GTX is used only after BOTH Gemini models fail.
     // Its lower-quality results never enter the Gemini cache or impersonate Gemini output.
     public ITextTranslator? MakeGeminiTranslator(string key, ITextTranslator? fallback) =>
@@ -19,7 +44,7 @@ public sealed class LiveServices : IAppServices
 
     public ITextTranslator? MakeGeminiTranslator(string key, ITextTranslator? fallback, string sourceLanguage, string targetLanguage) =>
         GeminiFailoverChain.Create(key, Path.Combine(AppPaths.Data, "translation-cache"),
-            sourceLanguage, targetLanguage, () => CommunityPatchManager.Shared.PlayedGameTitle);
+            sourceLanguage, targetLanguage, () => CommunityPatchManager.Shared.PlayedGameTitle, allowLegacyFallbacks: false);
     public async Task<OnlineKeyCheck> CheckGeminiKeyAsync(string key)
     {
         var result = await AiTranslator.TestAsync(AiProvider.Gemini, key, model: null);
@@ -148,9 +173,7 @@ public sealed class FileSettingsStore : ISettingsStore
             var saved = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(FilePath)) ?? new UserSettings();
             return saved with
             {
-                TargetLanguage = "ar",
-                Engine = TranslationEngine.Gemini,
-                OnlineTranslation = true
+                TargetLanguage = "ar"
             };
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return new UserSettings(); }

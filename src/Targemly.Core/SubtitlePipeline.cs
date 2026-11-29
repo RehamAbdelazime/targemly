@@ -294,7 +294,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 // An OCR exception is not evidence that the subtitle disappeared.
                 // Force a fresh read on the next frame (do not reuse the old signature).
                 lock (gate) schedule.Reset();
-                Write($"OCR frame error: {error.GetType().Name} (previous subtitle retained, next OCR forced)");
+                var cause = error is AggregateException aggregate ? aggregate.Flatten().InnerExceptions.FirstOrDefault() ?? error : error.GetBaseException();
+                Write($"OCR frame error: {error.GetType().Name}; cause={cause.GetType().Name}; HRESULT=0x{cause.HResult:X8}; {SubtitleLog.Excerpt(cause.Message, 180)} (previous subtitle retained, next OCR forced)");
                 return (Reading.Empty, (int?)null, signature, true);
             }
         });

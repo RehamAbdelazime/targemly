@@ -108,8 +108,8 @@
     "ar": "جاهز"
   },
   "ui0028": {
-    "en": "Gemini",
-    "ar": "جيميناي"
+    "en": "Translation engine",
+    "ar": "محرك الترجمة"
   },
   "ui0029": {
     "en": "OBS connection",
@@ -168,8 +168,8 @@
     "ar": "١   مصدر الصورة"
   },
   "ui0043": {
-    "en": "2   Gemini key",
-    "ar": "٢   مفتاح Gemini"
+    "en": "2   Translation engine",
+    "ar": "٢   محرك الترجمة"
   },
   "ui0044": {
     "en": "3   Position & appearance",
@@ -312,8 +312,8 @@
     "ar": "شكل الترجمة"
   },
   "ui0079": {
-    "en": "Translation & Gemini",
-    "ar": "الترجمة وGemini"
+    "en": "Translation",
+    "ar": "الترجمة"
   },
   "ui0080": {
     "en": "Help & reset",
@@ -552,8 +552,8 @@
     "ar": "الترجمة هتظهر هنا"
   },
   "ui0139": {
-    "en": "Gemini translation",
-    "ar": "ترجمة Gemini"
+    "en": "Translation engine",
+    "ar": "محرك الترجمة"
   },
   "ui0140": {
     "en": "Fixed smart translation chain",
@@ -1430,5 +1430,153 @@
   "ui0358": {
     "en": "Could not translate this area.",
     "ar": "تعذر ترجمة المنطقة دي."
+  },
+  "engineChange": {
+    "en": "Change engine",
+    "ar": "تغيير المحرك"
+  },
+  "engineChoose": {
+    "en": "Choose your translation engine",
+    "ar": "اختاري محرك الترجمة"
+  },
+  "engineIntro": {
+    "en": "Choose one engine for the session. Targemly never switches engines automatically.",
+    "ar": "اختاري محرك واحد للجلسة. ترجملي مش بيبدّل بين المحركات تلقائيا."
+  },
+  "engineNano": {
+    "en": "Nano Local · Offline",
+    "ar": "Nano Local · بدون إنترنت"
+  },
+  "engineGemini": {
+    "en": "Gemini · Online",
+    "ar": "Gemini · بالإنترنت"
+  },
+  "engineNanoRecommended": {
+    "en": "Nano Local · Offline (recommended)",
+    "ar": "Nano Local · بدون إنترنت (الموصى به)"
+  },
+  "engineRecommended": {
+    "en": "RECOMMENDED",
+    "ar": "الموصى به"
+  },
+  "engineOnlineBadge": {
+    "en": "USES API QUOTA",
+    "ar": "بيستهلك رصيد API"
+  },
+  "engineNanoDesc": {
+    "en": "Runs on your PC. No API key, no internet and no translation fees.",
+    "ar": "بيشتغل على جهازك. من غير مفتاح API أو إنترنت أو تكلفة ترجمة."
+  },
+  "engineGeminiDesc": {
+    "en": "Cloud translation. Needs internet and a saved API key. Requests may cost money.",
+    "ar": "ترجمة سحابية. محتاجة إنترنت ومفتاح API. الطلبات ممكن تكلف فلوس."
+  },
+  "engineLocalSetup": {
+    "en": "Local model",
+    "ar": "الموديل المحلي"
+  },
+  "engineInstalled": {
+    "en": "Installed",
+    "ar": "متثبت"
+  },
+  "engineNotInstalled": {
+    "en": "Not installed",
+    "ar": "مش متثبت"
+  },
+  "engineInstalledDetail": {
+    "en": "Nano V1 Epoch 2 · Q4_K_M · 635 MiB model file. Ready to load when you start translation.",
+    "ar": "Nano V1 Epoch 2 · Q4_K_M · حجم الملف 635 MiB. بيتحمّل لما تبدأي الترجمة."
+  },
+  "engineInstall": {
+    "en": "Install from existing files",
+    "ar": "تثبيت من الملفات الموجودة"
+  },
+  "engineNanoMissing": {
+    "en": "Nano is not installed. Locate your existing model and Vulkan runtime. Gemini will not be used instead.",
+    "ar": "Nano مش متثبت. اختاري ملف الموديل وملفات Vulkan الموجودة عندك. مش هنستخدم Gemini بداله."
+  },
+  "engineWizardMissing": {
+    "en": "You can finish setup now and install Nano later from Translation settings.",
+    "ar": "ممكن تكملي الإعداد دلوقتي وتثبتي Nano بعدين من إعدادات الترجمة."
+  },
+  "engineLocalFootnote": {
+    "en": "The model is loaded on Start and released on Stop. No second translation model or cloud fallback.",
+    "ar": "الموديل بيتحمّل مع بدء الترجمة وبيتقفل مع إيقافها. مفيش موديل ترجمة تاني أو بديل سحابي."
+  },
+  "engineCloudFootnote": {
+    "en": "Only Gemini models are used in this mode. No Nano, Ollama or Google Translate fallback.",
+    "ar": "في الوضع ده بنستخدم موديلات Gemini بس. مفيش بديل Nano أو Ollama أو Google Translate."
+  },
+  "engineKeySaved": {
+    "en": "API key saved",
+    "ar": "مفتاح API محفوظ"
+  },
+  "engineNoKey": {
+    "en": "API key missing",
+    "ar": "مفتاح API مش موجود"
+  },
+  "engineCloudMissing": {
+    "en": "Add a Gemini API key to use online translation.",
+    "ar": "ضيفي مفتاح Gemini عشان تستخدمي الترجمة بالإنترنت."
+  },
+  "engineAdvanced": {
+    "en": "Advanced dialogue settings",
+    "ar": "إعدادات الحوار المتقدمة"
+  },
+  "engineStopToChange": {
+    "en": "Stop translation before changing engines.",
+    "ar": "وقفي الترجمة قبل تغيير المحرك."
+  },
+  "engineLoading": {
+    "en": "Loading model…",
+    "ar": "بيحمّل الموديل…"
+  },
+  "engineError": {
+    "en": "Unavailable",
+    "ar": "مش متاح"
+  },
+  "engineReady": {
+    "en": "Ready",
+    "ar": "جاهز"
+  },
+  "engineActive": {
+    "en": "Translating",
+    "ar": "بيترجم"
+  },
+  "engineNanoFailed": {
+    "en": "Nano could not translate or start. Check the local runtime and free GPU memory. No cloud fallback was used.",
+    "ar": "Nano مقدرش يبدأ أو يترجم. راجعي ملفات التشغيل وذاكرة كارت الشاشة. مفيش بديل سحابي اتستخدم."
+  },
+  "engineNanoActive": {
+    "en": "Nano Local is translating offline.",
+    "ar": "Nano Local بيترجم من غير إنترنت."
+  },
+  "engineNanoReady": {
+    "en": "Nano Local is ready. No API key needed.",
+    "ar": "Nano Local جاهز. مش محتاج مفتاح API."
+  },
+  "engineInstalling": {
+    "en": "Copying local files and checking the model checksum…",
+    "ar": "بينسخ الملفات وبيتأكد من سلامة الموديل…"
+  },
+  "enginePickModel": {
+    "en": "Select Nano V1 Epoch 2 GGUF",
+    "ar": "اختاري ملف Nano V1 Epoch 2 GGUF"
+  },
+  "enginePickRuntime": {
+    "en": "Select your trusted Vulkan llama-server.exe",
+    "ar": "اختاري llama-server.exe من ملفات Vulkan الموثوقة"
+  },
+  "engineImportConfirm": {
+    "en": "Install a copy of your existing Nano model and trusted Vulkan runtime? Original files will not be modified. No internet is used.",
+    "ar": "نثبّت نسخة من موديل Nano وملفات Vulkan الموثوقة الموجودة عندك؟ الملفات الأصلية مش هتتغير ومش هنستخدم الإنترنت."
+  },
+  "engineImportFailed": {
+    "en": "Nano installation failed.",
+    "ar": "تثبيت Nano فشل."
+  },
+  "engineKeyFailed": {
+    "en": "Gemini key could not be verified. Check the key, internet and quota.",
+    "ar": "مقدرناش نتأكد من مفتاح Gemini. راجعي المفتاح والإنترنت والرصيد."
   }
 }

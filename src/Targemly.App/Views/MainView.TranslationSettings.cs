@@ -26,56 +26,122 @@ namespace Targemly.App.Views;
 /// <summary>Targemly: TranslationSettings UI behavior.</summary>
 public partial class MainView
 {
+    private bool nanoInstalling;
+    private bool engineKeyBusy;
+
+    private void OnChangeEngine(object sender, RoutedEventArgs e) => ShowSettings(TabModels);
+
+    private void RefreshEngineControls()
+    {
+        if (NanoEngineRadio is null || WizardNanoRadio is null || NanoInstallStatus is null) return;
+        var local = controller.NanoLocalEnabled;
+        var installed = controller.NanoLocalInstalled;
+        var busy = controller.IsRunning || controller.IsStarting || nanoInstalling || engineKeyBusy || wizardBusy;
+        NanoEngineRadio.IsChecked = WizardNanoRadio.IsChecked = local;
+        GeminiEngineRadio.IsChecked = WizardGeminiRadio.IsChecked = !local;
+        NanoChoiceCard.BorderBrush = local ? Accent : new SolidColorBrush(Color.FromRgb(38, 53, 69));
+        GeminiChoiceCard.BorderBrush = !local ? Accent : new SolidColorBrush(Color.FromRgb(38, 53, 69));
+        EnginePicker.IsEnabled = !busy && controller.CanSelectEngine;
+        WizardNanoRadio.IsEnabled = WizardGeminiRadio.IsEnabled = !busy && controller.CanSelectEngine;
+        EngineLockedNote.Visibility = controller.IsRunning || controller.IsStarting ? Visibility.Visible : Visibility.Collapsed;
+        NanoLocalPanel.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
+        CloudTranslationPanel.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
+        CloudPromptButton.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
+        WizardCloudKeyPanel.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
+        WizardNanoStatus.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
+        WizardNanoStatus.Text = UiText.Key(installed ? "engineNanoReady" : "engineWizardMissing");
+        NanoChoiceStatus.Text = UiText.Key(installed ? "engineInstalled" : "engineNotInstalled");
+        GeminiChoiceStatus.Text = UiText.Key(controller.HasGeminiKey ? "engineKeySaved" : "engineNoKey");
+        NanoInstallStatus.Text = UiText.Key(nanoInstalling ? "engineInstalling" : installed ? "engineInstalledDetail" : "engineNanoMissing");
+        NanoInstallButton.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
+        NanoInstallButton.IsEnabled = !busy;
+        GeminiKeyEditor.IsEnabled = !busy;
+        if (!wizardBusy) WizardKeyStatus.Text = UiText.Key(controller.HasGeminiKey ? "engineKeySaved" : "engineCloudMissing");
+        if (!engineKeyBusy) GeminiKeyStatus.Text = UiText.Key(controller.HasGeminiKey ? "engineKeySaved" : "engineCloudMissing");
+        LanguageBox.IsEnabled = !local;
+    }
+
+    private void OnEngineSelected(object sender, RoutedEventArgs e)
+    {
+        if (loading || nanoInstalling || engineKeyBusy || wizardBusy || sender is not RadioButton radio ||
+            !Enum.TryParse<TranslationEngine>(radio.Tag?.ToString(), out var engine)) return;
+        if (controller.SelectTranslationEngine(engine))
+        {
+            GeminiKeyInput.Clear();
+            WizardKeyInput.Clear();
+            LoadSettings();
+        }
+        Refresh();
+    }
+
+    private async void OnInstallNano(object sender, RoutedEventArgs e)
+    {
+        if (controller.IsRunning || controller.IsStarting || nanoInstalling || engineKeyBusy || wizardBusy || !controller.NanoLocalEnabled) return;
+        var model = NanoAssets.DefaultModel;
+        var runtime = NanoAssets.DefaultExecutable;
+        if (!File.Exists(model))
+        {
+            var picker = new OpenFileDialog { Title = UiText.Key("enginePickModel"), Filter = "GGUF (*.gguf)|*.gguf", CheckFileExists = true };
+            if (picker.ShowDialog(Window.GetWindow(this)) != true) return;
+            model = picker.FileName;
+        }
+        if (!File.Exists(runtime))
+        {
+            var picker = new OpenFileDialog { Title = UiText.Key("enginePickRuntime"), Filter = "llama-server.exe|llama-server.exe", CheckFileExists = true };
+            if (picker.ShowDialog(Window.GetWindow(this)) != true) return;
+            runtime = picker.FileName;
+        }
+        if (UiText.Show(UiText.Key("engineImportConfirm"), UiText.Key("engineLocalSetup"), MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
+        nanoInstalling = true;
+        Refresh();
+        try
+        {
+            await Task.Run(() => NanoAssets.Install(model, runtime));
+            controller.RefreshNanoInstallation();
+        }
+        catch (Exception error)
+        {
+            UiText.Show(UiText.Key("engineImportFailed") + "\n" + error.Message, UiText.Key("engineNano"), MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            nanoInstalling = false;
+            Refresh();
+        }
+    }
+
     private async void OnGeminiSave(object sender, RoutedEventArgs e)
     {
+        if (controller.NanoLocalEnabled || controller.IsRunning || controller.IsStarting || engineKeyBusy || nanoInstalling || wizardBusy) return;
         var key = GeminiKeyInput.Password?.Trim();
         if (string.IsNullOrWhiteSpace(key))
         {
             UiText.Show("Enter a valid Gemini API key.", "Missing API key", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-
-        var check = await controller.SetGeminiKeyAsync(key);
-        if (check.State is OnlineKeyState.Valid or OnlineKeyState.QuotaExceeded)
-        {
-            controller.Settings = controller.Settings with { Engine = TranslationEngine.Gemini, OnlineTranslation = true };
-            if (GeminiKeyStatus != null) GeminiKeyStatus.Text = UiText.L("API key: securely saved — no action needed");
-            GeminiKeyInput.Password = string.Empty;
-            controller.SendTestSubtitle();
-            if (check.State == OnlineKeyState.QuotaExceeded)
-                UiText.Show("Gemini is selected, but its current API quota is exhausted. Check AI Studio limits before going live.",
-                    "Gemini quota", MessageBoxButton.OK, MessageBoxImage.Warning);
-            else
-                UiText.Show("Gemini API key verified. The fixed translation chain is active.",
-                    "Gemini active", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        else
-        {
-            var explanation = check.State switch
-            {
-                OnlineKeyState.Invalid => "The Gemini API key is invalid. Create a key in Google AI Studio.",
-                OnlineKeyState.QuotaExceeded => "Gemini quota is exhausted. Check usage limits in Google AI Studio.",
-                OnlineKeyState.ModelRejected => "Gemini rejected this model. Check model availability in your Google AI Studio account.",
-                _ => "Cannot reach Gemini right now. Check internet access and try again."
-            };
-            UiText.Show(explanation, "Gemini connection error", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-    }
-
-    private void OnEditLocalFallback(object sender, RoutedEventArgs e)
-    {
+        engineKeyBusy = true;
+        Refresh();
+        GeminiKeyStatus.Text = UiText.L("Checking Gemini key…");
         try
         {
-            Process.Start(new ProcessStartInfo("notepad.exe")
+            var check = await controller.SetGeminiKeyAsync(key);
+            if (check.State is OnlineKeyState.Valid or OnlineKeyState.QuotaExceeded)
             {
-                Arguments = $"\"{LocalFallbackOptions.PathOnDisk}\"",
-                UseShellExecute = true,
-            });
+                GeminiKeyInput.Clear();
+                if (check.State == OnlineKeyState.QuotaExceeded)
+                    UiText.Show("Gemini is selected, but its current API quota is exhausted. Check AI Studio limits before going live.",
+                        "Gemini quota", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            else UiText.Show(UiText.Key("engineKeyFailed"), UiText.Key("engineGemini"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            UiText.Show($"Cannot open local fallback settings: {error.Message}",
-                "Local fallback", MessageBoxButton.OK, MessageBoxImage.Error);
+            UiText.Show(UiText.Key("engineKeyFailed"), UiText.Key("engineGemini"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            engineKeyBusy = false;
+            Refresh();
         }
     }
 
