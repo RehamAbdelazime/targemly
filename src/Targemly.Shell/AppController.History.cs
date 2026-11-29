@@ -18,6 +18,7 @@ public sealed partial class AppController
     /// <summary>Gösterilen satır geçmişe eklenir (arayüz iş parçacığında) ve dosyaya yazılır.</summary>
     private void AddToHistory(string source, string translation, LineOrigin origin)
     {
+        if (disposed) return;
         // Archive the full, raw accepted subtitle first. UI history remains bounded
         // for responsiveness, but is never treated as the permanent data store.
         try { archive?.Append(source, translation, origin); }
@@ -33,22 +34,17 @@ public sealed partial class AppController
     /// <summary>Geçmişi siler (dosyadaki de boşalır).</summary>
     public void ClearHistory()
     {
+        if (disposed) return;
         history.Clear();
         Changed(nameof(History));
         SaveHistory();
     }
 
     /// <summary>Bekleyen geçmiş yazmalarının bitmesini bekler (testler ve kapanış için).</summary>
-    public Task WaitForHistoryAsync() => historySave;
+    public Task WaitForHistoryAsync() => historyWriter?.WaitAsync() ?? Task.CompletedTask;
 
     private void SaveHistory()
     {
-        if (services.HistoryFile is not { } file) return;
-        var copy = history.Copy();
-        historySave = historySave.ContinueWith(_ =>
-        {
-            try { copy.Save(file); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        historyWriter?.Submit(history.Copy());
     }
 }

@@ -145,12 +145,14 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
     }
 
     /// <summary>Sunucuyu başlatır ve dinlenen portu döner (<c>port: 0</c> ise rastgele seçilen port).</summary>
-    public Task<int> StartAsync()
+    public Task<int> StartAsync() => Task.FromResult(Start());
+
+    public int Start()
     {
         lock (gate)
         {
             if (listener is { } existing)
-                return Task.FromResult(((IPEndPoint)existing.LocalEndpoint).Port);
+                return ((IPEndPoint)existing.LocalEndpoint).Port;
             var started = new TcpListener(IPAddress.Loopback, port);
             started.Start();
             listener = started;
@@ -161,7 +163,7 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
                 lock (gate)
                     if (ReferenceEquals(listener, started)) Broadcast(PingFrame);
             }, null, every, every);
-            return Task.FromResult(((IPEndPoint)started.LocalEndpoint).Port);
+            return ((IPEndPoint)started.LocalEndpoint).Port;
         }
     }
 

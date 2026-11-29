@@ -48,8 +48,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     private Task? modelDownload;
 
     private SubtitleServer server = new(DefaultServerPort);
-    private bool serverStarted;
-    private readonly SemaphoreSlim serverStartGate = new(1, 1);
+    private volatile bool serverStarted;
+    private readonly object serverStartGate = new();
+    private volatile bool disposed;
     public bool OverlayServerReady => serverStarted;
     public Task EnsureOverlayServerAsync() => StartServerAsync();
     private IStreamSession? session;
@@ -90,6 +91,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             }
         }
         history = services.HistoryFile is { } existingHistory ? SubtitleHistory.Load(existingHistory) : new SubtitleHistory();
+        if (services.HistoryFile is { } snapshotFile)
+            historyWriter = new LatestSnapshotWriter<SubtitleHistory>(snapshot => snapshot.Save(snapshotFile),
+                error => SubtitleLog.Write("History snapshot write failed: " + error.GetType().Name));
         RefreshTranslatorStatus();
         server.ClientsChanged += OnClientsChanged;
         _ = Task.Run(async () =>
@@ -104,7 +108,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     private readonly SubtitleHistory history;
     private readonly TranslationArchive? archive;
     /// <summary>Geçmiş dosyaya sırayla yazılır; yazmalar üst üste binmez.</summary>
-    private Task historySave = Task.CompletedTask;
+    private readonly LatestSnapshotWriter<SubtitleHistory>? historyWriter;
     private string metricsText = "";
 
     /// <summary>OBS overlay'e giden son satırın ölçümleri tek satırda ("OCR 40 ms · Çeviri 300 ms · Gecikme 520 ms"); satır gelene kadar boş.</summary>
@@ -292,7 +296,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     public async Task StartAsync()
     {
         // Düğmeye iki kez basılması ya da beklerken tekrar çağrılması ikinci bir oturum açmaz.
-        if (isRunning || isStarting) return;
+        if (disposed || isRunning || isStarting) return;
         IsStarting = true;
         var generation = Interlocked.Increment(ref startGeneration);
         try
@@ -326,7 +330,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         }
         catch
         {
-            if (NanoLocalEnabled) services.StopNanoLocal();
+            // A failed start can already own a stream, pipeline, zones or Nano.
+            // Use the same cleanup path as an explicit Stop.
+            Stop();
             throw;
         }
         finally
@@ -412,9 +418,29 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
 
     public void Dispose()
     {
-        Stop();
-        server.Dispose();
-        archive?.Dispose();
+        lock (serverStartGate)
+        {
+            if (disposed) return;
+            disposed = true;
+        }
+        try { Stop(); }
+        finally
+        {
+            lock (serverStartGate)
+            {
+                server.ClientsChanged -= OnClientsChanged;
+                server.Dispose();
+                serverStarted = false;
+            }
+            try { archive?.Dispose(); }
+            finally
+            {
+                // History is a replaceable UI snapshot; the permanent archive
+                // remains separate. Bound the shutdown wait on a slow disk.
+                if (historyWriter is { } writer && !writer.CompleteAsync().Wait(TimeSpan.FromSeconds(2)))
+                    SubtitleLog.Write("History snapshot flush timed out during shutdown");
+            }
+        }
     }
 
     // --- İç işleyiş ---
@@ -507,7 +533,11 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
               source.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length <= 3));
         // Altyazı günlüğü (altyazi.log): okunan satırlar ve akıbetleri; gösterilen çevirinin kendisi de yazılır.
         built.Log = SubtitleLog.Write;
-        built.MetricsReady += metrics => post(() => MetricsText = metrics.Summary(text));
+        built.MetricsReady += metrics => post(() =>
+        {
+            if (ReferenceEquals(pipeline, built) && !subtitlesPaused && !disposed)
+                MetricsText = metrics.Summary(text);
+        });
         built.PairShown += (source, translation) =>
         {
             translation = PublicStreamTextGuard.Sanitize(translation);
@@ -517,7 +547,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             var ms = RegionTranslation.DisplayMilliseconds(translation);
             post(() =>
             {
-                if (!ReferenceEquals(pipeline, built)) return;
+                if (!ReferenceEquals(pipeline, built) || subtitlesPaused || disposed) return;
                 LastSource = source;
                 LastTranslation = translation;
                 if (box is not null) lastSubtitleBox = box;
@@ -530,7 +560,11 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             });
         };
         // Model bu arada inmiş olabilir; her çeviri sonucu durumu günceller.
-        built.TranslationResult += error => post(() => TranslatorStatus = error ?? TranslatorStatus.Ready);
+        built.TranslationResult += error => post(() =>
+        {
+            if (ReferenceEquals(pipeline, built) && !subtitlesPaused && !disposed)
+                TranslatorStatus = error ?? TranslatorStatus.Ready;
+        });
         pipeline = built;
     }
 
@@ -615,6 +649,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
 
     private async void HandleFrame(Frame frame)
     {
+        if (disposed) return;
         // Timestamp source delivery before preview/zone work. Acquisition and OBS paint remain outside this measurement.
         var deliveredAt = Environment.TickCount64;
         // Preview is not the video pipeline: cap WPF notifications/copies to 5 FPS.
@@ -640,7 +675,11 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         {
             // Okuma bitmedi: önizleme canlıyken altyazı hiç gelmiyordu ve ancak uygulamayı kapatıp açmak düzeltiyordu.
             SubtitleLog.Write($"okuma {entry.Ms} ms'dir bitmedi; okuma hattı yeniden kuruldu");
-            post(MakePipeline);
+            post(() =>
+            {
+                if (ReferenceEquals(pipeline, current) && !disposed && !subtitlesPaused)
+                    MakePipeline();
+            });
             return;
         }
         if (entry.Kind != FrameGate.EntryKind.Enter) return;
@@ -750,37 +789,35 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         _ => "elendi(şerit dışı)",
     };
 
-    private async Task StartServerAsync()
+    private Task StartServerAsync()
     {
-        // The startup task and UI buttons can run concurrently. Only one listener may start.
-        await serverStartGate.WaitAsync().ConfigureAwait(false);
-        try
+        // Binding is synchronous; do not allow a queued startup to reopen a
+        // listener after the controller has been disposed.
+        lock (serverStartGate)
         {
-            if (serverStarted) return;
-            try
-            {
-                ServerPort = await server.StartAsync().ConfigureAwait(false);
-            }
+            if (disposed || serverStarted) return Task.CompletedTask;
+            try { ServerPort = server.Start(); }
             catch (SocketException)
             {
-                // Another Targemly instance owns the usual port. Use the actual spare port
-                // everywhere in the UI, rather than silently copying the wrong address.
                 server.ClientsChanged -= OnClientsChanged;
                 server.Dispose();
                 server = new SubtitleServer(0);
                 server.ClientsChanged += OnClientsChanged;
-                ServerPort = await server.StartAsync().ConfigureAwait(false);
+                ServerPort = server.Start();
             }
             serverStarted = true;
-            post(() => { Changed(nameof(ServerPort)); Changed(nameof(OverlayServerReady)); });
         }
-        finally
+        post(() =>
         {
-            serverStartGate.Release();
-        }
+            if (!disposed) { Changed(nameof(ServerPort)); Changed(nameof(OverlayServerReady)); }
+        });
+        return Task.CompletedTask;
     }
 
-    private void OnClientsChanged(int count) => post(() => OverlayClients = count);
+    private void OnClientsChanged(int count) => post(() =>
+    {
+        if (!disposed) OverlayClients = server.ConnectedClients;
+    });
 
     /// <summary>Değer değiştiyse yazar ve özelliği (ve ona bağlı olanları) bildirir.</summary>
     private bool Set<T>(ref T field, T value, string[]? also = null, [CallerMemberName] string name = "")

@@ -208,7 +208,44 @@ using (var server = new SubtitleServer(port: 0, pingInterval: TimeSpan.FromMinut
     server.Stop();
     Check(server.ConnectedClients == 0, "SSE stop removes all clients");
 }
-Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence and SSE smoke checks passed.");
+// A slow disk must not create an unbounded chain of UI-history snapshots.
+var written = new List<string>();
+var firstWrite = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+using (var releaseWrite = new ManualResetEventSlim())
+{
+    var snapshots = new LatestSnapshotWriter<string>(value =>
+    {
+        if (value == "first")
+        {
+            firstWrite.TrySetResult(true);
+            if (!releaseWrite.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+        }
+        written.Add(value);
+    });
+    snapshots.Submit("first");
+    await firstWrite.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    for (int i = 0; i < 100; i++) snapshots.Submit(i.ToString());
+    var drained = snapshots.CompleteAsync();
+    releaseWrite.Set();
+    await drained.WaitAsync(TimeSpan.FromSeconds(5));
+    Check(written.SequenceEqual(new[] { "first", "99" }), "Snapshot writer coalesces pending writes");
+    bool closedWriter = false;
+    try { snapshots.Submit("late"); } catch (ObjectDisposedException) { closedWriter = true; }
+    Check(closedWriter, "Snapshot writer rejects work after completion");
+}
+var recovered = new List<string>();
+var failedWrites = 0;
+var recoveringWriter = new LatestSnapshotWriter<string>(value =>
+{
+    if (value == "fail") throw new IOException();
+    recovered.Add(value);
+}, _ => Interlocked.Increment(ref failedWrites));
+recoveringWriter.Submit("fail");
+await recoveringWriter.WaitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+recoveringWriter.Submit("recover");
+await recoveringWriter.CompleteAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(failedWrites == 1 && recovered.SequenceEqual(new[] {"recover"}), "Snapshot writer recovers after write error");
+Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE and snapshot writer smoke checks passed.");
 
 sealed class AuditReader : ITextReader
 {
