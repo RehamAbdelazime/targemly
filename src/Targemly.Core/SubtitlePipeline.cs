@@ -80,7 +80,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// Bekletilen okuma (kaynak, yer, bekletilmeye başlandığı an, en çok bekleme, puanı, ilk okunduğu kare). Ölçümlerde
     /// gecikme satırın ilk okunduğu kareden sayılır; bekleme de gecikmeye girer.
     /// </summary>
-    private (string Source, TextBox? Box, long Since, int Wait, int Score, ReadInfo? Read)? held;
+    private (string Source, TextBox? Box, long Since, int Wait, int Score, SubtitleReadInfo? Read)? held;
     /// <summary>Bekletilen satırın bekleme süresince gelen bütün okumaları (sözcük sözcük birleştirmek için).</summary>
     private readonly List<string> heldReadings = [];
     /// <summary>Son çevrilen (motora ya da pakete giden) okuma, puanı ve zamanı.</summary>
@@ -106,8 +106,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// </summary>
     private int lastRequested;
     private int lastShown;
-    private Request? inFlight;
-    private readonly List<Request> waiting = [];
+    private SubtitleRequest? inFlight;
+    private readonly SubtitleRequestQueue pending = new(MaxWaiting);
     private CancellationTokenSource? inFlightCancel;
     private Task pump = Task.CompletedTask;
     /// <summary>Şu an oyun ekranında duran satırın numarası (bölge boşalınca null).</summary>
@@ -124,30 +124,12 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     private bool sawText;
     private StabilizerNote? lastNote;
     /// <summary>Son işlenen karenin okuma bilgisi; o karede doğrulanan satırın isteğine eklenir (ölçümler için).</summary>
-    private ReadInfo? currentRead;
+    private SubtitleReadInfo? currentRead;
 
     private static long DefaultClock() => Environment.TickCount64;
 
-    /// <summary>Satırın okunduğu kare: geliş anı, okumanın süresi ve yazı tanımanın güveni (0–1).</summary>
-    private readonly record struct ReadInfo(long CapturedAt, int? OcrMs, double? Confidence);
-
-    private sealed class Request(int number, string source, TextBox? box, int session)
-    {
-        public int Number { get; } = number;
-        public string Source { get; } = source;
-        public TextBox? Box { get; } = box;
-        public int Session { get; } = session;
-        /// <summary>Satırın ekrandan kalktığı an (hâlâ ekrandaysa null).</summary>
-        public long? LeftAt { get; set; }
-        /// <summary>Yerine aynı cümlenin uzamış okuması geldi (daktilo efekti); çevirisi gösterilmez.</summary>
-        public bool Superseded { get; set; }
-        /// <summary>Satırın okunduğu kare (ölçümler için).</summary>
-        public ReadInfo Read { get; init; }
-        public long QueuedAt { get; init; }
-    }
-
     /// <summary>Süren ve sırada bekleyen istekler.</summary>
-    private IEnumerable<Request> Requests => inFlight is null ? waiting : waiting.Prepend(inFlight);
+    private IEnumerable<SubtitleRequest> Requests => inFlight is null ? pending.Items : pending.Items.Prepend(inFlight);
 
     public (string Source, string Translation)? LastPair { get; private set; }
     /// <summary>Son gösterilen çevirinin oyundaki altyazısının karedeki yeri.</summary>
@@ -174,7 +156,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// </summary>
     public const int UpgradeMinWords = 4;
 
-    private async Task UpgradeAsync(ITextTranslator upgrader, Request request, string source, string first)
+    private async Task UpgradeAsync(ITextTranslator upgrader, SubtitleRequest request, string source, string first)
     {
         var speech = WithoutSpeaker(source) ?? source;
         if (speech.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Count(word => word.Any(char.IsLetter)) < UpgradeMinWords) return;
@@ -243,7 +225,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
 
     private void Write(string message) => Log?.Invoke(message);
 
-    private void Write(Request request, string message) => Log?.Invoke($"#{request.Number} {message}");
+    private void Write(SubtitleRequest request, string message) => Log?.Invoke($"#{request.Number} {message}");
 
     /// <summary>Okuma çeviriyi beklemez; böylece çeviri sürerken gelen satırlar da yakalanır.</summary>
     /// <param name="capturedAt">Karenin geldiği an (aynı saatle); verilmezse şimdi. Gecikme bu andan ölçülür.</param>
@@ -291,7 +273,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             }
             // A reused OCR result belongs to the original capture, not the latest polling frame.
             // This includes reuse/stabilizer wait in the capture-to-send metric.
-            currentRead = new ReadInfo(readCapturedAt, ocrMs, reading.Confidence);
+            currentRead = new SubtitleReadInfo(readCapturedAt, ocrMs, reading.Confidence);
             // Bölge izi ve satırın yeri: okuma boş dönse de satırın yeri değişmediyse satır silinmez (parlak zemin).
             var action = stabilizer.Feed(reading.Text, signature, reading.Box, !RequireFreshOcrConfirmation || !reusedRead);
             // Ekranda duran kötü yeniden okuma her karede not edilir; günlüğe bir kez yazılır.
@@ -365,8 +347,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 {
                     // Aynı satır bu kez düzgün okundu: paketteki Türkçesi gösterilir, bozuk okuma çevrilmez.
                     held = null;
-                    var request = new Request(++lastRequested, reading.Text.Trim(), box ?? waiting.Box, session)
-                        { Read = waiting.Read ?? currentRead ?? new ReadInfo(now(), null, null) };
+                    var request = new SubtitleRequest(++lastRequested, reading.Text.Trim(), box ?? waiting.Box, session)
+                        { Read = waiting.Read ?? currentRead ?? new SubtitleReadInfo(now(), null, null) };
                     lineOnScreen = request.Number;
                     after = ShowPacked(request, packed);
                 }
@@ -645,7 +627,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     }
 
     /// <returns>Kilit bırakıldıktan sonra çağrılacak olaylar (paketten gelen satır).</returns>
-    private Action? Enqueue(string source, TextBox? box, ReadInfo? read = null)
+    private Action? Enqueue(string source, TextBox? box, SubtitleReadInfo? read = null)
     {
         // Bekleme süresinde düzgünü gelmeyen, sözcüklerinin çoğu gerçek olmayan okuma hiç çevrilmez: anlamsız bir
         // Türkçe satır göstermektense o satırı kaçırmak yeğdir (düzgün okuması gelirse o gösterilir).
@@ -654,7 +636,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             Write($"çöp: {SubtitleLog.Excerpt(source)} okunamadı, çevrilmedi");
             return null;
         }
-        var request = new Request(++lastRequested, source, box, session) { Read = read ?? currentRead ?? new ReadInfo(now(), null, null), QueuedAt = now() };
+        var request = new SubtitleRequest(++lastRequested, source, box, session) { Read = read ?? currentRead ?? new SubtitleReadInfo(now(), null, null), QueuedAt = now() };
         lineOnScreen = request.Number;
         lastSent = (source, ReadingScore(source), now());
         if (PackLookup?.Invoke(source) is { } packed) return ShowPacked(request, packed);
@@ -670,24 +652,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         else
         {
             Write(request, $"{SubtitleLog.Excerpt(source)} → sırada (çeviri sürüyor: #{current.Number})");
-            // Aynı cümlenin eski okuması sırada bekliyorsa çıkar; sıra dolduysa en eski bekleyen atlanır.
-            foreach (var old in waiting.Where(w => TextMatch.IsRevision(source, w.Source)))
-                Write(old, $"atıldı: yerine düzelmiş okuması geldi (#{request.Number})");
-            waiting.RemoveAll(w => TextMatch.IsRevision(source, w.Source));
-            waiting.Add(request);
-            // In OBS live mode, old subtitles cannot be useful once a NEW line is visible:
-            // do not spend network/queue time on old requests or show them after the cut.
-            if (PreferCurrentSubtitle && current.LeftAt is not null)
-            {
-                foreach (var old in waiting.Take(waiting.Count - 1))
-                    Write(old, "skipped: latest visible subtitle replaces queued obsolete work");
-                if (waiting.Count > 1) waiting.RemoveRange(0, waiting.Count - 1);
-            }
-            if (waiting.Count > MaxWaiting)
-            {
-                foreach (var old in waiting.Take(waiting.Count - MaxWaiting)) Write(old, "atıldı: sıra doldu");
-                waiting.RemoveRange(0, waiting.Count - MaxWaiting);
-            }
+            pending.Enqueue(request, PreferCurrentSubtitle && current.LeftAt is not null, Write);
             // Süren çeviri bu cümlenin yarım okumasınınsa (daktilo efekti) beklenmez: bırakılır, tamamı hemen çevrilir.
             // İptal en sonda: sıra iptalle aynı iş parçacığında ilerleyebilir, yeni satır o zaman sırada olmalı.
             if (!current.Superseded && current.Session == session && TextMatch.IsGrowth(source, current.Source))
@@ -702,9 +667,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 // The preceding source was already confirmed to have left the screen.
                 // Cancel immediately, irrespective of request age: even a 300-ms-old
                 // Gemini request is obsolete once the new subtitle is visible.
-                foreach (var stale in waiting.Take(waiting.Count - 1))
-                    Write(stale, "skipped: newer live subtitle took priority");
-                if (waiting.Count > 1) waiting.RemoveRange(0, waiting.Count - 1);
+                pending.KeepNewest("skipped: newer live subtitle took priority", Write);
                 Write(current, $"cancelled: slow off-screen subtitle; prioritizing #{request.Number}");
                 current.Superseded = true;
                 inFlightCancel?.Cancel();
@@ -726,10 +689,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     }
 
     /// <summary>Paketteki Türkçe hemen gösterilir; süren çevirinin sonucu (eski satır) artık gösterilmez.</summary>
-    private Action? ShowPacked(Request request, PackMatch packed)
+    private Action? ShowPacked(SubtitleRequest request, PackMatch packed)
     {
-        foreach (var old in waiting) Write(old, $"atıldı: sonraki satır paketten geldi (#{request.Number})");
-        waiting.Clear();
+        pending.Clear($"atıldı: sonraki satır paketten geldi (#{request.Number})", Write);
         PackHits++;
         var source = request.Source;
         var translated = PublicStreamTextGuard.Sanitize(packed.Text);
@@ -817,7 +779,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     }
 
     /// <summary>Süren çeviriyi, bitince de sıradakini çevirir; sıra boşalınca durur.</summary>
-    private async Task Pump(Request first)
+    private async Task Pump(SubtitleRequest first)
     {
         var request = first;
         while (true)
@@ -849,32 +811,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             lock (gate)
             {
                 inFlightCancel = null;
-                // Ekrandan çoktan kalkmış satır çevrilmez; çevirisi zaten gösterilmeyecekti.
-                var time = now();
-                foreach (var old in waiting)
-                {
-                    if (old.Session != session) Write(old, "atıldı: oturum bitti");
-                    else if (old.LeftAt is { } gone && time - gone > LateResultMs)
-                        Write(old, $"atıldı: çevrilmeden ekrandan kalktı ({time - gone} ms önce)");
-                }
-                waiting.RemoveAll(w => w.Session != session || w.LeftAt is { } left && time - left > LateResultMs);
-                // Ekrandan kalkmış satırın arkasından aynı satırın başka bir okuması geldiyse eski okuma çevrilmez: yavaş
-                // motorda (çevrimiçi) yazı belirirken gelen bozuk okumalar sıraya diziliyor, satır gittikten sonra art arda
-                // gösteriliyordu (Metro: "Shut I can't / Shi!!", "Shut I can't believe Just"). Farklı satırlar kalır.
-                var superseded = waiting.Where(w => w.Number != lineOnScreen &&
-                    waiting.Any(later => later.Number > w.Number && SameLineRead(later.Source, w.Source))).ToList();
-                foreach (var old in superseded) Write(old, "atıldı: ekrandan kalktı, aynı satırın yeni okuması geldi");
-                waiting.RemoveAll(superseded.Contains);
-                // The strict live display gate would discard these results anyway.
-                // Do not spend an inference slot on requests already known to be off-screen.
-                if (synchronizeWithVisibleText && PreferCurrentSubtitle)
-                {
-                    foreach (var stale in waiting.Where(w => w.Number != lineOnScreen))
-                        Write(stale, "skipped before inference: no longer the current visible subtitle");
-                    waiting.RemoveAll(w => w.Number != lineOnScreen);
-                }
-                var next = waiting.Count > 0 ? waiting[0] : null;
-                if (next is not null) waiting.RemoveAt(0);
+                var next = pending.TakeNext(session, lineOnScreen, now(),
+                    LateResultMs, synchronizeWithVisibleText && PreferCurrentSubtitle, SameLineRead, Write);
                 inFlight = next;
                 if (next is null) return;
                 request = next;
@@ -897,7 +835,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// <summary>Satır ekrandan kalktıktan sonra gelen çevirinin TV'de kalacağı süre (TV uygulamasıyla aynı kural).</summary>
     public static int ReadingTime(string text) => Math.Min(8000, 2000 + (text.Length * 60));
 
-    private async Task Translate(Request request, CancellationToken token)
+    private async Task Translate(SubtitleRequest request, CancellationToken token)
     {
         var source = request.Source;
         var started = now();
@@ -1016,7 +954,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             lastNote = null;
             session++;
             lineOnScreen = null;
-            waiting.Clear();
+            pending.Clear();
             held = null;
             heldReadings.Clear();
             lastSent = null;

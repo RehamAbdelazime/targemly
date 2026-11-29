@@ -23,6 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Targemly.Nano.Smoke" />
   </ItemGroup>
 
 </Project>

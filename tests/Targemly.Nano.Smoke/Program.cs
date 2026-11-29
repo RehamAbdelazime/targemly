@@ -328,7 +328,30 @@ Check(resetSender.Sent == 0 && resetPipeline.LastPair is null, "Reset rejects st
 await resetPipeline.ProcessAsync(tinyFrame, fullRegion);
 await resetPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
 Check(resetSender.Sent == 1 && blocking.Reads == 2, "New session obtains fresh OCR");
-Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator and OCR ownership smoke checks passed.");
+// Characterize the original bounded FIFO/latest-only rules independently of OCR.
+var waitingQueue = new SubtitleRequestQueue(SubtitlePipeline.MaxWaiting);
+var evicted = new List<int>();
+void RecordEviction(SubtitleRequest request, string reason) => evicted.Add(request.Number);
+SubtitleRequest QueueRequest(int number, string source, int session = 1) => new(number, source, null, session);
+SubtitleRequest? TakeQueue(int session = 1, int? visible = null, long at = 0, bool latest = false) =>
+    waitingQueue.TakeNext(session, visible, at, SubtitlePipeline.LateResultMs, latest, (a, b) => a == b, RecordEviction);
+waitingQueue.Enqueue(QueueRequest(1, "Open the door."), false, RecordEviction);
+waitingQueue.Enqueue(QueueRequest(2, "Look behind you!"), false, RecordEviction);
+waitingQueue.Enqueue(QueueRequest(3, "Take the sword."), false, RecordEviction);
+Check(evicted.SequenceEqual(new[] {1}) && TakeQueue()?.Number == 2 && TakeQueue()?.Number == 3 && TakeQueue() is null,
+    "FIFO queue is bounded and drops oldest");
+waitingQueue.Enqueue(QueueRequest(4, "Open the door."), false, RecordEviction);
+waitingQueue.Enqueue(QueueRequest(5, "Look behind you!"), true, RecordEviction);
+Check(TakeQueue(visible: 5, latest: true)?.Number == 5 && TakeQueue() is null, "Latest-only queue retains newest");
+waitingQueue.Enqueue(QueueRequest(6, "Old session.", session: 0), false, RecordEviction);
+var expired = QueueRequest(7, "Expired subtitle.");
+expired.LeftAt = 0;
+waitingQueue.Enqueue(expired, false, RecordEviction);
+Check(TakeQueue(at: SubtitlePipeline.LateResultMs + 1) is null, "Queue discards expired and old session work");
+waitingQueue.Enqueue(QueueRequest(8, "Open the door."), false, RecordEviction);
+waitingQueue.Enqueue(QueueRequest(9, "Look behind you!"), false, RecordEviction);
+Check(TakeQueue(visible: 9, latest: true)?.Number == 9 && TakeQueue() is null, "Queue skips invisible work before inference");
+Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership and queue smoke checks passed.");
 
 sealed class AuditReader : ITextReader
 {
