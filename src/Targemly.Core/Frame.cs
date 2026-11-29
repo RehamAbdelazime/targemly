@@ -78,42 +78,54 @@ public static class TextImage
     public static Frame WhiteTextOnly(Frame image, int radius = 5)
     {
         int width = image.Width, height = image.Height;
-        var bright = new bool[width * height];
-        // Koyu piksellerin toplamlı tablosu: bir pencerede koyu piksel var mı tek adımda bulunur.
-        var dark = new int[(width + 1) * (height + 1)];
-        for (var y = 0; y < height; y++)
+        // Rent the large temporary summed-area table. The returned frame still owns
+        // its pixels; no pooled buffer crosses an async/capture boundary.
+        int pitch = checked(width + 1);
+        int length = checked(pitch * (height + 1));
+        var result = Frame.Blank(width, height);
+        var dark = System.Buffers.ArrayPool<int>.Shared.Rent(length);
+        try
         {
-            var rowSum = 0;
-            for (var x = 0; x < width; x++)
+            // Only the integral table's zero border needs initialization.
+            // Every interior element is overwritten below.
+            Array.Clear(dark, 0, pitch);
+            for (var y = 0; y < height; y++)
             {
-                var i = (y * image.Stride) + (x * 4);
-                int b = image.Pixels[i], g = image.Pixels[i + 1], r = image.Pixels[i + 2];
-                int min = Math.Min(r, Math.Min(g, b)), max = Math.Max(r, Math.Max(g, b));
-                bright[(y * width) + x] = min >= 200 && max - min <= 45;
-                rowSum += (r * 3 + g * 6 + b) / 10 < 110 ? 1 : 0;
-                dark[((y + 1) * (width + 1)) + x + 1] = dark[(y * (width + 1)) + x + 1] + rowSum;
-            }
-        }
-        var result = new Frame(new byte[width * height * 4], width, height, width * 4);
-        for (var y = 0; y < height; y++)
-        {
-            int top = Math.Max(0, y - radius), bottom = Math.Min(height, y + radius + 1);
-            for (var x = 0; x < width; x++)
-            {
-                var text = false;
-                if (bright[(y * width) + x])
+                int previousRow = y * pitch, nextRow = previousRow + pitch;
+                dark[nextRow] = 0;
+                var rowSum = 0;
+                for (var x = 0; x < width; x++)
                 {
-                    int left = Math.Max(0, x - radius), right = Math.Min(width, x + radius + 1);
-                    var darkCount = dark[(bottom * (width + 1)) + right] - dark[(top * (width + 1)) + right]
-                                    - dark[(bottom * (width + 1)) + left] + dark[(top * (width + 1)) + left];
-                    text = darkCount > 0;
+                    var i = (y * image.Stride) + (x * 4);
+                    int blue = image.Pixels[i], green = image.Pixels[i + 1], red = image.Pixels[i + 2];
+                    int min = Math.Min(red, Math.Min(green, blue)), max = Math.Max(red, Math.Max(green, blue));
+                    // Use the output pixel as the temporary brightness flag rather
+                    // than allocating a separate width*height boolean array.
+                    result.Pixels[y * result.Stride + x * 4] = (byte)(min >= 200 && max - min <= 45 ? 1 : 0);
+                    rowSum += (red * 3 + green * 6 + blue) / 10 < 110 ? 1 : 0;
+                    dark[nextRow + x + 1] = dark[previousRow + x + 1] + rowSum;
                 }
-                var value = (byte)(text ? 0 : 255);
-                var o = (y * result.Stride) + (x * 4);
-                result.Pixels[o] = result.Pixels[o + 1] = result.Pixels[o + 2] = value;
-                result.Pixels[o + 3] = 255;
+            }
+            for (var y = 0; y < height; y++)
+            {
+                int top = Math.Max(0, y - radius) * pitch, bottom = Math.Min(height, y + radius + 1) * pitch;
+                for (var x = 0; x < width; x++)
+                {
+                    var o = y * result.Stride + x * 4;
+                    var text = false;
+                    if (result.Pixels[o] != 0)
+                    {
+                        int left = Math.Max(0, x - radius), right = Math.Min(width, x + radius + 1);
+                        var darkCount = dark[bottom + right] - dark[top + right] - dark[bottom + left] + dark[top + left];
+                        text = darkCount > 0;
+                    }
+                    var value = (byte)(text ? 0 : 255);
+                    result.Pixels[o] = result.Pixels[o + 1] = result.Pixels[o + 2] = value;
+                    result.Pixels[o + 3] = 255;
+                }
             }
         }
+        finally { System.Buffers.ArrayPool<int>.Shared.Return(dark); }
         return result;
     }
 }

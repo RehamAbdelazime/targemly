@@ -34,6 +34,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     private UserSettings settings;
     private bool isRunning;
     private bool isStarting;
+    private int startGeneration;
     private SessionState sessionState = SessionState.Disconnected(DisconnectKind.Stopped);
     private int overlayClients;
     private string lastSource = "";
@@ -293,6 +294,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         // Düğmeye iki kez basılması ya da beklerken tekrar çağrılması ikinci bir oturum açmaz.
         if (isRunning || isStarting) return;
         IsStarting = true;
+        var generation = Interlocked.Increment(ref startGeneration);
         try
         {
             RefreshTranslatorStatus();
@@ -302,22 +304,22 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
                 try { await services.PrepareNanoLocalAsync(); }
                 catch (TranslatorException error)
                 {
+                    if (generation != Volatile.Read(ref startGeneration)) return;
                     services.StopNanoLocal();
                     TranslatorStatus = error.Status;
                     return;
                 }
             }
+            if (generation != Volatile.Read(ref startGeneration)) return;
             try { await StartServerAsync(); } catch { /* port açılamadıysa TV durumu "bekleniyor" kalır */ }
+            if (generation != Volatile.Read(ref startGeneration)) return;
             server.SendStyle(settings.Style);
             SubtitlesPaused = false;
             MakePipeline();
             RebuildLiveZones();
 
             var stream = services.MakeStream(settings);
-            stream.StateChanged += state => post(() => SessionStateChanged(state));
-            stream.FrameReceived += HandleFrame;
-            stream.Start();
-            session = stream;
+            AttachStream(stream);
 
             sleep.Begin();
             IsRunning = true;
@@ -335,11 +337,10 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
 
     public void Stop()
     {
+        Interlocked.Increment(ref startGeneration);
         Interlocked.Increment(ref previewGeneration);
         previewLimiter.Reset();
-        session?.Stop();
-        session?.Dispose();
-        session = null;
+        DetachStream();
         pipeline?.Reset();
         pipeline = null;
         liveZones?.Dispose();
@@ -373,16 +374,34 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         liveZones?.Dispose();
         liveZones = null;
         RebuildLiveZones();
-        session?.Stop();
-        session?.Dispose();
-        session = null;
+        DetachStream();
+        MakePipeline(); // New capture source must not inherit prior OCR or dialogue context.
         LastFrame = null;
 
         var stream = services.MakeStream(settings);
-        stream.StateChanged += state => post(() => SessionStateChanged(state));
-        stream.FrameReceived += HandleFrame;
-        stream.Start();
+        AttachStream(stream);
+    }
+
+    private void AttachStream(IStreamSession stream)
+    {
         session = stream;
+        stream.StateChanged += state => post(() =>
+        {
+            if (ReferenceEquals(session, stream)) SessionStateChanged(state);
+        });
+        stream.FrameReceived += frame =>
+        {
+            if (ReferenceEquals(session, stream)) HandleFrame(frame);
+        };
+        stream.Start();
+    }
+
+    private void DetachStream()
+    {
+        var old = session;
+        session = null; // Invalidate callbacks before stopping the native source.
+        old?.Stop();
+        old?.Dispose();
     }
 
     /// <summary>Bilgisayar uykudan uyanınca bağlantıları hemen yenile.</summary>

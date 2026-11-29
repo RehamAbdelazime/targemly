@@ -82,6 +82,7 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
         public TcpClient Tcp { get; } = tcp;
         public Stream Stream { get; } = tcp.GetStream();
         public SemaphoreSlim WriteLock { get; } = new(1, 1);
+        public int PendingWrites;
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -275,7 +276,11 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
 
     public void SendStyle(SubtitleStyle style)
     {
-        lock (gate) lastStyle = style;
+        lock (gate)
+        {
+            if (lastStyle == style) return;
+            lastStyle = style;
+        }
         Broadcast(StyleFrame(style), subtitle: true);
     }
 
@@ -386,7 +391,9 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             .Append("retry: 2000\n\n")
             .Append(": ping\n\n");
         var client = new Client(tcp);
-        int count;
+        // Reserve the write lock BEFORE publishing the client; no subtitle event
+        // may precede the HTTP headers and initial snapshot.
+        await client.WriteLock.WaitAsync();
         lock (gate)
         {
             if (lastStyle is { } style) head.Append(StyleFrame(style));
@@ -402,10 +409,19 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
                 head.Append(Frame("subtitle", payload));
             }
             clients.Add(client);
-            count = clients.Count;
         }
-        await Write(client, head.ToString());
-        ClientsChanged?.Invoke(count);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await client.Stream.WriteAsync(Encoding.UTF8.GetBytes(head.ToString()), timeout.Token);
+        }
+        catch
+        {
+            Remove(client);
+            return;
+        }
+        finally { client.WriteLock.Release(); }
+        ClientsChanged?.Invoke(ConnectedClients);
         await WatchForClose(client);
     }
 
@@ -437,21 +453,40 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
     {
         List<Client> targets;
         lock (gate) targets = [.. clients];
+        if (targets.Count == 0) return;
+        var bytes = Encoding.UTF8.GetBytes(frame);
         foreach (var client in targets)
-            _ = Write(client, frame).ContinueWith(t => Remove(client), TaskContinuationOptions.OnlyOnFaulted);
+        {
+            // A stalled browser must not retain an unbounded queue of stale captions.
+            if (Interlocked.Increment(ref client.PendingWrites) > 16)
+            {
+                Interlocked.Decrement(ref client.PendingWrites);
+                Remove(client);
+                continue;
+            }
+            _ = Write(client, bytes);
+        }
     }
 
-    private static async Task Write(Client client, string text)
+    private async Task Write(Client client, byte[] bytes)
     {
-        await client.WriteLock.WaitAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        bool entered = false;
         try
         {
-            await client.Stream.WriteAsync(Encoding.UTF8.GetBytes(text));
-            await client.Stream.FlushAsync();
+            await client.WriteLock.WaitAsync(timeout.Token);
+            entered = true;
+            await client.Stream.WriteAsync(bytes, timeout.Token);
+            // NetworkStream is unbuffered; no additional FlushAsync is necessary.
+        }
+        catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            Remove(client);
         }
         finally
         {
-            client.WriteLock.Release();
+            if (entered) client.WriteLock.Release();
+            Interlocked.Decrement(ref client.PendingWrites);
         }
     }
 

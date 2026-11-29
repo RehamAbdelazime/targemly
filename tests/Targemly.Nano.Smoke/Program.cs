@@ -52,4 +52,36 @@ now += 119;
 Check(pendingScheduler.Plan([0], pendingConfirmation: true).Reuse, "Pending budget not reached");
 now++;
 Check(!pendingScheduler.Plan([0], pendingConfirmation: true).Reuse, "Pending source receives fresh OCR");
-Console.WriteLine("Nano prompt/response, OCR scheduler and stabilization smoke checks passed.");
+// Pixel-for-pixel equivalence to direct neighborhood evaluation, including pooled-buffer reuse.
+var random = new Random(42);
+for (int pass = 0; pass < 20; pass++)
+{
+    int width = 9 + pass, height = 7 + pass % 5, stride = width * 4 + 8;
+    var pixels = new byte[stride * height];
+    random.NextBytes(pixels);
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x += 3)
+            pixels.AsSpan(y * stride + x * 4, 3).Fill(240);
+    var input = new Frame(pixels, width, height, stride);
+    int radius = pass % 6;
+    var actual = TextImage.WhiteTextOnly(input, radius);
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int i = y * stride + x * 4;
+            int min = Math.Min(pixels[i], Math.Min(pixels[i+1], pixels[i+2]));
+            int max = Math.Max(pixels[i], Math.Max(pixels[i+1], pixels[i+2]));
+            bool hasDark = false;
+            for (int yy = Math.Max(0,y-radius); yy <= Math.Min(height-1,y+radius); yy++)
+                for (int xx = Math.Max(0,x-radius); xx <= Math.Min(width-1,x+radius); xx++)
+                {
+                    int at = yy * stride + xx * 4;
+                    hasDark |= (pixels[at+2]*3 + pixels[at+1]*6 + pixels[at])/10 < 110;
+                }
+            byte expected = (byte)(min >= 200 && max-min <= 45 && hasDark ? 0 : 255);
+            int dest = y * actual.Stride + x * 4;
+            Check(actual.Pixels[dest] == expected && actual.Pixels[dest+1] == expected &&
+                actual.Pixels[dest+2] == expected && actual.Pixels[dest+3] == 255, "WhiteTextOnly equivalence");
+        }
+}
+Console.WriteLine("Nano, OCR scheduler, stabilization and pixel equivalence smoke checks passed.");
