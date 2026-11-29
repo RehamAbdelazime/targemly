@@ -111,6 +111,18 @@ Check(progressive.Feed("Itis the remote to my dad's TV.") ==
 Check(TextMatch.IsProgressiveExtension("Itis the remote to my dad's TV.", "Itis the remote to my dad's T"), "Character-level extension");
 Check(!TextMatch.IsProgressiveExtension("Go now. Go away.", "Go now."), "Completed prior sentence is not a progressive prefix");
 
+// The actual final recording had no terminal period in its OCR result.
+progressive.Reset();
+revealClock = 6000;
+Check(progressive.Feed("Itis the remote to my dad'").Kind == StabilizerKind.None, "Recording partial held");
+revealClock = 6218;
+Check(progressive.Feed("Itis the remote to my dad's TV").Kind == StabilizerKind.None, "Recording final read starts its own quiet interval");
+revealClock = 6498;
+Check(progressive.Feed("Itis the remote to my dad's TV") ==
+    StabilizerAction.Translate("Itis the remote to my dad's TV"), "Recording final read accepted without punctuation");
+revealClock = 6600;
+Check(progressive.Feed("Itis the remote to my dad's TV.").Kind == StabilizerKind.None, "Punctuation-only change does not translate twice");
+
 var pendingScheduler = new ReadScheduler(maxReuse: 4, maxReuseMs: 550, clock: () => now, maxPendingReuseMs: 120);
 pendingScheduler.Plan([0]);
 pendingScheduler.Record("I need a minute");
@@ -468,6 +480,35 @@ Check(SubtitleServer.HasLocalHost(["GET /obs HTTP/1.1", "Host: localhost:8791"],
 Check(!SubtitleServer.HasLocalHost(["GET /events HTTP/1.1", "Host: example.invalid:8791"], 8791), "Foreign host rejected");
 Check(!SubtitleServer.HasLocalHost(["GET /events HTTP/1.1", "Host: localhost:8791", "Host: example.invalid"], 8791), "Duplicate Host rejected");
 Check(!SubtitleServer.HasLocalHost(["GET /events HTTP/1.1", "Host: localhost:8792"], 8791), "Wrong port rejected");
+// End-to-end pipeline test, with a recording backend instead of a real model:
+long progressiveClock = 0;
+var progressiveReader = new AuditReader();
+var progressiveSender = new AuditSender();
+var progressiveTranslator = new RecordingAuditTranslator();
+var progressivePipeline = new SubtitlePipeline(progressiveReader, progressiveTranslator, progressiveSender,
+    clock: () => progressiveClock, synchronizeWithVisibleText: true)
+{
+    AdaptiveProgressiveText = true,
+    RequireFreshOcrConfirmation = true,
+    PreferCurrentSubtitle = true
+};
+foreach (var (at, fragment) in new (long, string)[]
+{
+    (0, "Itis the remote to my dad'"),
+    (118, "Itis the remote to my dad's T"),
+    (218, "Itis the remote to my dad's TV"),
+    (498, "Itis the remote to my dad's TV"),
+    (600, "Itis the remote to my dad's TV.")
+})
+{
+    progressiveClock = at;
+    progressiveReader.Text = fragment;
+    await progressivePipeline.ProcessAsync(tinyFrame, fullRegion);
+    await progressivePipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+}
+Check(progressiveTranslator.Sources.SequenceEqual(new[] { "Itis the remote to my dad's TV" }) &&
+    progressiveSender.Sent == 1, "Progressive OCR reaches inference and display only once");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader
@@ -531,4 +572,14 @@ sealed class AuditModelTransport(byte[] bytes) : HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
         Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(bytes), RequestMessage = request });
+}
+
+sealed class RecordingAuditTranslator : ITextTranslator
+{
+    public List<string> Sources { get; } = [];
+    public Task<string> TranslateAsync(string text, CancellationToken cancellationToken = default)
+    {
+        Sources.Add(text);
+        return Task.FromResult("دي الريموت بتاع التلفزيون بتاع بابا");
+    }
 }
