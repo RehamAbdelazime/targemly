@@ -140,7 +140,6 @@ internal sealed class SqliteTranslationCache : IDisposable
                 Mode = SqliteOpenMode.ReadWriteCreate,
                 Cache = SqliteCacheMode.Private,
                 Pooling = false,
-                DefaultTimeout = 1,
             }.ToString());
             connection.Open();
             Execute(connection, "PRAGMA busy_timeout = 500");

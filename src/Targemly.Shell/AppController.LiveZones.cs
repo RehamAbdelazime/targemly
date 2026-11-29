@@ -32,8 +32,16 @@ public sealed partial class AppController
         // additional UI text OCR. Extra OCR itself is serialized by the coordinator.
         var regionReader = services.MakeReader(settings.SourceLanguage);
         if (regionReader is null) return;
-        liveZones = new LiveZoneCoordinator(configured, regionReader, MakeTranslator, server,
-            (slot, source, target) => post(() => LiveZoneTranslated?.Invoke(slot, source, target)),
-            (slot, message) => post(() => LiveZoneStatusChanged?.Invoke(slot, message)));
+        LiveZoneCoordinator? built = null;
+        built = new LiveZoneCoordinator(configured, regionReader, MakeTranslator, server,
+            (slot, source, target) => post(() =>
+            {
+                if (ReferenceEquals(liveZones, built)) LiveZoneTranslated?.Invoke(slot, source, target);
+            }),
+            (slot, message) => post(() =>
+            {
+                if (ReferenceEquals(liveZones, built)) LiveZoneStatusChanged?.Invoke(slot, message);
+            }));
+        liveZones = built;
     }
 }
