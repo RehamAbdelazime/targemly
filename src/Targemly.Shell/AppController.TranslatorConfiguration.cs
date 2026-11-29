@@ -27,21 +27,34 @@ public sealed partial class AppController
     }
 
     /// <summary>Kayıtlı bir Google Gemini anahtarı var mı.</summary>
-    public bool NanoLocalEnabled => services.NanoLocalEnabled;
+    public bool NanoLocalEnabled => settings.Engine == TranslationEngine.NanoLocal;
+    public bool CanSelectEngine => services.SupportsNanoLocal;
+    public bool SelectTranslationEngine(TranslationEngine engine)
+    {
+        if (!CanSelectEngine || isRunning || isStarting || engine is not (TranslationEngine.NanoLocal or TranslationEngine.Gemini)) return false;
+        Settings = settings with { Engine = engine, TranslationEngineChosen = true };
+        RefreshTranslatorStatus();
+        return true;
+    }
+    public void RefreshNanoInstallation()
+    {
+        Changed(nameof(NanoLocalInstalled));
+        if (NanoLocalEnabled && !isRunning && !isStarting) RefreshTranslatorStatus();
+    }
     public bool NanoLocalInstalled => services.NanoLocalInstalled;
     public bool HasGeminiKey => store.Load<string>(StoreKeys.GeminiKey) is { Length: > 0 };
 
     /// <summary>Gemini anahtarını dener; geçerliyse kaydeder ve Gemini'yi aktif model yapar.</summary>
     public async Task<OnlineKeyCheck> SetGeminiKeyAsync(string key)
     {
-        if (NanoLocalEnabled) return new OnlineKeyCheck(OnlineKeyState.ModelRejected);
+        if (NanoLocalEnabled || isRunning || isStarting) return new OnlineKeyCheck(OnlineKeyState.ModelRejected);
         key = key.Trim();
         var check = await services.CheckGeminiKeyAsync(key);
         if (check.State is OnlineKeyState.Valid or OnlineKeyState.QuotaExceeded)
         {
             store.Save(StoreKeys.GeminiKey, key);
             Changed(nameof(HasGeminiKey));
-            Settings = settings with { Engine = TranslationEngine.Gemini, OnlineTranslation = true };
+            Settings = settings with { Engine = TranslationEngine.Gemini, TranslationEngineChosen = true, OnlineTranslation = true };
             if (isRunning) MakePipeline();
             RefreshTranslatorStatus();
         }

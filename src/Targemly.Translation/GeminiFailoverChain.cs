@@ -26,10 +26,10 @@ public static class GeminiFailoverChain
     private static readonly Lazy<HttpClient> BackupScreenClient = new(() => new HttpClient { Timeout = BackupScreenTimeout });
 
     public static AiTranslator Create(string key, string cacheDirectory, string sourceLanguage, string targetLanguage,
-                                      Func<string?>? game = null) =>
+                                      Func<string?>? game = null, bool allowLegacyFallbacks = true) =>
         CreateCore(key, cacheDirectory, sourceLanguage, targetLanguage, game,
             PrimaryClient.Value, BackupClient.Value, PrimaryScreenClient.Value, BackupScreenClient.Value,
-            localOptions: LocalFallbackOptions.Load());
+            localOptions: allowLegacyFallbacks ? LocalFallbackOptions.Load() : new LocalFallbackOptions());
 
     // Injected transports are for deterministic unit tests; no real network calls needed.
     internal static AiTranslator CreateCore(string key, string cacheDirectory, string sourceLanguage, string targetLanguage,

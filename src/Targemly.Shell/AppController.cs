@@ -77,8 +77,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         this.sleep = sleep;
         this.text = text;
         this.post = post;
-        settings = settingsStore.Load();
-        if (services.NanoLocalEnabled) settings = settings with { Engine = TranslationEngine.NanoLocal, OnlineTranslation = false, SourceLanguage = "en", TargetLanguage = "ar" };
+        settings = NormalizeEngine(settingsStore.Load());
         // Migrate the COMPLETE existing JSON history before any bounded UI-history
         // write can discard older entries. Never overwrite cache, JSON or prompts.
         if (services.HistoryFile is { } historyFile)
@@ -140,7 +139,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     public int ServerPort { get; private set; } = DefaultServerPort;
 
     /// <summary>Bu oyun dilinden hedef dile çeviri modeli var mı (ayarlarda listelenecek diller).</summary>
-    public bool SupportsLanguage(string source) => services.Translation.IsSupported(source, settings.TargetLanguage);
+    public bool SupportsLanguage(string source) => NanoLocalEnabled ? source == "en" : services.Translation.IsSupported(source, settings.TargetLanguage);
 
     public bool ModelInstalled => true;
     public bool ModelDownloading { get => modelDownloading; private set => Set(ref modelDownloading, value); }
@@ -152,13 +151,17 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         get => settings;
         set
         {
-            // Arabic Lite has one fixed translation chain, not a user-selectable engine.
-            value = NanoLocalEnabled
-                ? value with { Engine = TranslationEngine.NanoLocal, OnlineTranslation = false, SourceLanguage = "en", TargetLanguage = "ar" }
-                : value with { Engine = TranslationEngine.Gemini, OnlineTranslation = true, TargetLanguage = "ar" };
             var old = settings;
+            if (isRunning || isStarting)
+                value = value with { Engine = old.Engine, TranslationEngineChosen = old.TranslationEngineChosen };
+            value = NormalizeEngine(value);
             if (!Set(ref settings, value)) return;
             settingsStore.Save(value);
+            if (old.Engine != value.Engine)
+            {
+                RefreshTranslatorStatus();
+                Changed(nameof(NanoLocalEnabled));
+            }
             server.SendStyle(value.Style);
             if (isRunning && !ReferenceEquals(old.LiveZones, value.LiveZones))
                 RebuildLiveZones();
@@ -174,6 +177,13 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
                 RestartStream();
             }
         }
+    }
+
+    private UserSettings NormalizeEngine(UserSettings value)
+    {
+        var local = services.SupportsNanoLocal && (!value.TranslationEngineChosen || value.Engine != TranslationEngine.Gemini);
+        return local ? value with { Engine = TranslationEngine.NanoLocal, OnlineTranslation = false, SourceLanguage = "en", TargetLanguage = "ar" }
+            : value with { Engine = TranslationEngine.Gemini, OnlineTranslation = true, TargetLanguage = "ar" };
     }
 
     public void StartModelDownload()

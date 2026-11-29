@@ -99,7 +99,8 @@ public sealed record UserSettings
     /// </summary>
     public bool AutoRegion { get; init; } = true;
     /// <summary>Active translation engine. DeepL is read only for legacy settings migration.</summary>
-    public TranslationEngine Engine { get; init; } = TranslationEngine.Gemini;
+    public TranslationEngine Engine { get; init; } = TranslationEngine.NanoLocal;
+    public bool TranslationEngineChosen { get; init; }
     /// <summary>Ek bölge 1 (ör. sağ üstteki görev paneli); null ise kapalı. Num 1 tuşuyla bir kez okunup çevrilir.</summary>
     public CropRegion? ExtraRegion1 { get; init; }
     /// <summary>Ek bölge 2 (ör. sağ alttaki bilgi kutusu); null ise kapalı. Num 2 tuşuyla bir kez okunup çevrilir.</summary>
@@ -211,7 +212,7 @@ public interface IAppServices
     /// </summary>
     bool HasOcrLanguage(string language) => true;
     ITranslationModel Translation { get; }
-    bool NanoLocalEnabled => false;
+    bool SupportsNanoLocal => false;
     bool NanoLocalInstalled => false;
     Task PrepareNanoLocalAsync() => Task.CompletedTask;
     ITextTranslator? MakeNanoLocalTranslator() => null;

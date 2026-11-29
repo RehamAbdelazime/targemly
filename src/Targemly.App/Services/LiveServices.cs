@@ -14,17 +14,14 @@ public sealed class LiveServices : IAppServices
     public ITranslationModel Translation { get; } = new FallbackTranslationModel();
     private readonly object nanoGate = new();
     private NanoRuntime? nanoRuntime;
-    private static string NanoFolder => Path.Combine(AppContext.BaseDirectory, "nano");
-    private static string NanoModel => Path.Combine(NanoFolder, "model.gguf");
-    private static string NanoExe => Path.Combine(NanoFolder, "runtime", "llama-server.exe");
-    public bool NanoLocalEnabled => Environment.GetEnvironmentVariable("TARGEMLY_NANO") == "1";
-    public bool NanoLocalInstalled => File.Exists(NanoModel) && File.Exists(NanoExe);
+    public bool SupportsNanoLocal => true;
+    public bool NanoLocalInstalled => NanoAssets.IsInstalled;
     public Task PrepareNanoLocalAsync()
     {
         lock (nanoGate)
         {
             if (!NanoLocalInstalled) throw new TranslatorException(TranslatorStatus.NeedsDownload);
-            nanoRuntime ??= new NanoRuntime(NanoExe, NanoModel, Environment.GetEnvironmentVariable("TARGEMLY_NANO_DEVICE") ?? "Vulkan0");
+            nanoRuntime ??= new NanoRuntime(NanoAssets.Executable, NanoAssets.Model, NanoAssets.Device());
             return nanoRuntime.PrepareAsync();
         }
     }
@@ -47,7 +44,7 @@ public sealed class LiveServices : IAppServices
 
     public ITextTranslator? MakeGeminiTranslator(string key, ITextTranslator? fallback, string sourceLanguage, string targetLanguage) =>
         GeminiFailoverChain.Create(key, Path.Combine(AppPaths.Data, "translation-cache"),
-            sourceLanguage, targetLanguage, () => CommunityPatchManager.Shared.PlayedGameTitle);
+            sourceLanguage, targetLanguage, () => CommunityPatchManager.Shared.PlayedGameTitle, allowLegacyFallbacks: false);
     public async Task<OnlineKeyCheck> CheckGeminiKeyAsync(string key)
     {
         var result = await AiTranslator.TestAsync(AiProvider.Gemini, key, model: null);
@@ -176,9 +173,7 @@ public sealed class FileSettingsStore : ISettingsStore
             var saved = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(FilePath)) ?? new UserSettings();
             return saved with
             {
-                TargetLanguage = "ar",
-                Engine = TranslationEngine.Gemini,
-                OnlineTranslation = true
+                TargetLanguage = "ar"
             };
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return new UserSettings(); }
