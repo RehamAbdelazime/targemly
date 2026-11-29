@@ -351,7 +351,19 @@ Check(TakeQueue(at: SubtitlePipeline.LateResultMs + 1) is null, "Queue discards 
 waitingQueue.Enqueue(QueueRequest(8, "Open the door."), false, RecordEviction);
 waitingQueue.Enqueue(QueueRequest(9, "Look behind you!"), false, RecordEviction);
 Check(TakeQueue(visible: 9, latest: true)?.Number == 9 && TakeQueue() is null, "Queue skips invisible work before inference");
-Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership and queue smoke checks passed.");
+var recall = new SubtitleRecall(2, 4000);
+recall.Remember(1, "Anna: Hello.", "أهلا", 0);
+Check(recall.WasRecentlyShown(TextMatch.Normalize("Hello."), 3999, value => value.Split(": ")[1]), "Named line recent before deadline");
+Check(!recall.WasRecentlyShown(TextMatch.Normalize("Hello."), 4000, value => value.Split(": ")[1]), "Named line expires at deadline");
+recall.Remember(2, "Already translated", null, 1);
+Check(recall.Find("Already translated") is { Translation: null }, "Recall distinguishes non-display from miss");
+recall.Remember(3, "Anna: Hello.", "أهلا بيكي", 2);
+Check(recall.Find("Anna: Hello.") is { Number: 3, Translation: "أهلا بيكي" }, "Recall replaces revised translation");
+recall.Remember(4, "Another line", "سطر تاني", 3);
+Check(recall.Find("Already translated") is null, "Recall evicts oldest pair at capacity");
+recall.Clear();
+Check(recall.Find("Anna: Hello.") is null, "Recall clears on session reset");
+Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader
 {

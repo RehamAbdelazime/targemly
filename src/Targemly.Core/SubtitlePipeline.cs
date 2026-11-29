@@ -112,10 +112,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     private Task pump = Task.CompletedTask;
     /// <summary>Şu an oyun ekranında duran satırın numarası (bölge boşalınca null).</summary>
     private int? lineOnScreen;
-    /// <summary>Son çevrilen satırlar (kaynak → çeviri; zaten hedef dildeyse null). Geri gelen satır bunlardan yeniden gösterilir.</summary>
-    private readonly List<(int Number, string Source, string? Translation)> pairs = [];
-    /// <summary>Son çevrilen satırların ne zaman çevrildiği (adsız yinelemeleri tanımak için).</summary>
-    private readonly Dictionary<string, long> shownAt = [];
+    private readonly SubtitleRecall recall = new(RememberedPairs, RereadWithinMs);
     /// <summary>Okuma durdurulunca artar; önceki oturumdan dönen çeviriler gösterilmez.</summary>
     private int session;
     /// <summary>Oturumun (hat kurulunca ya da sıfırlanınca) başladığı an; ilk karenin ne kadar sonra geldiği günlüğe yazılır.</summary>
@@ -443,8 +440,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         // Konuşmacı adı kareden kareye görünüp kayboluyorsa araya başka okumalar girebilir; az önce adıyla çevrilmiş
         // satırın adsız hâli yine aynı satırdır ("ANNA: Come up now!" … "Come up now!").
         var bare = TextMatch.Normalize(source);
-        if (bare.Length > 0 && shownAt.Any(entry => now() - entry.Value < RereadWithinMs &&
-                WithoutSpeaker(entry.Key) is { } spoken && TextMatch.Normalize(spoken) == bare))
+        if (bare.Length > 0 && recall.WasRecentlyShown(bare, now(), WithoutSpeaker))
         {
             Write($"yeniden-okuma: {SubtitleLog.Excerpt(source)} az önce konuşmacı adıyla çevrildi, yok sayıldı");
             return null;
@@ -705,14 +701,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         }
         Write(request, $"{SubtitleLog.Excerpt(source)} → {pack}");
         lastShown = request.Number;
-        sender.SendSubtitle(translated, 15000, request.Box, replaces: RevisesShown(source));
-        LastPair = (source, translated);
-        LastBox = request.Box;
-        LastOrigin = "paket";
-        var read = request.Read;
-        var metrics = LineMetrics.Measure(read.CapturedAt, read.OcrMs, null, now(), read.Confidence, LineOrigin.Pack);
-        LastMetrics = metrics;
-        Write(request, Timing(metrics));
+        var metrics = Publish(request, translated, 15000, LineOrigin.Pack, null);
         var measured = MetricsReady;
         var shown = PairShown;
         return () =>
@@ -735,10 +724,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             // eski çevirisi değil tam satırın çevirisi gösterilir.
             if (HoldWithoutPacks || PackLookup is not null)
             {
-                var full = pairs.FindLastIndex(pair => pair.Source == last.Source);
-                if (full >= 0 && last.Source != source && AllLinesCovered(source, last.Source) && ReadingScore(source) < last.Score)
+                if (recall.Find(last.Source) is { } full && last.Source != source && AllLinesCovered(source, last.Source) && ReadingScore(source) < last.Score)
                 {
-                    var (number, _, translation) = pairs[full];
+                    var (number, _, translation) = full;
                     lineOnScreen = number;
                     Write($"#{number} geri geldi (yarım okuması): {SubtitleLog.Excerpt(source)}");
                     if (translation is not null)
@@ -752,10 +740,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 }
             }
         }
-        var index = pairs.FindLastIndex(pair => pair.Source == source);
-        if (index >= 0)
+        if (recall.Find(source) is { } restored)
         {
-            var (number, _, translation) = pairs[index];
+            var (number, _, translation) = restored;
             lineOnScreen = number;
             Write($"#{number} geri geldi: {SubtitleLog.Excerpt(source)}");
             if (translation is null) return null;
@@ -918,14 +905,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             lastShown = request.Number;
             Remember(request.Number, source, translated);
             // Satır hâlâ ekrandaysa kalkınca silinir; kalktıysa okunacak kadar gösterilir.
-            sender.SendSubtitle(translated, onScreen ? 15000 : ReadingTime(translated), request.Box, replaces: RevisesShown(source));
-            LastPair = (source, translated);
-            LastBox = request.Box;
-            LastOrigin = "motor";
+            metrics = Publish(request, translated, onScreen ? 15000 : ReadingTime(translated),
+                LineOrigin.Engine, (started, finished));
             var read = request.Read;
-            metrics = LineMetrics.Measure(read.CapturedAt, read.OcrMs, (started, finished), now(), read.Confidence, LineOrigin.Engine);
-            LastMetrics = metrics;
-            Write(request, Timing(metrics));
             Write(request, $"latency breakdown: capture-to-queue={Math.Max(0, request.QueuedAt - read.CapturedAt)} ms; queue={Math.Max(0, started - request.QueuedAt)} ms; translation={Math.Max(0, finished - started)} ms; result-to-dispatch={Math.Max(0, now() - finished)} ms; OBS paint not measured");
         }
         MetricsReady?.Invoke(metrics);
@@ -933,14 +915,24 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         if (Upgrader is { } upgrader) _ = UpgradeAsync(upgrader, request, source, translated);
     }
 
-    private void Remember(int number, string source, string? translation)
+    // Called under the pipeline gate, only after all visibility/ordering checks.
+    // Both engine and pack results update the same display metadata and metrics.
+    private LineMetrics Publish(SubtitleRequest request, string translated, int durationMs,
+        LineOrigin origin, (long Start, long End)? translationTime)
     {
-        shownAt[source] = now();
-        foreach (var old in shownAt.Where(entry => now() - entry.Value > RereadWithinMs * 3).Select(entry => entry.Key).ToList()) shownAt.Remove(old);
-        pairs.RemoveAll(pair => pair.Source == source);
-        pairs.Add((number, source, translation));
-        if (pairs.Count > RememberedPairs) pairs.RemoveAt(0);
+        sender.SendSubtitle(translated, durationMs, request.Box, replaces: RevisesShown(request.Source));
+        LastPair = (request.Source, translated);
+        LastBox = request.Box;
+        LastOrigin = origin == LineOrigin.Pack ? "paket" : "motor";
+        var read = request.Read;
+        var metrics = LineMetrics.Measure(read.CapturedAt, read.OcrMs, translationTime, now(), read.Confidence, origin);
+        LastMetrics = metrics;
+        Write(request, Timing(metrics));
+        return metrics;
     }
+
+    private void Remember(int number, string source, string? translation) =>
+        recall.Remember(number, source, translation, now());
 
     /// <summary>Okuma durunca TV'deki son altyazıyı kaldırır.</summary>
     public void Reset()
@@ -960,8 +952,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             lastSent = null;
             lastPrefetched = "";
             inFlightCancel?.Cancel();
-            pairs.Clear();
-            shownAt.Clear();
+            recall.Clear();
             LastPair = null;
             LastBox = null;
             LastMetrics = null;
