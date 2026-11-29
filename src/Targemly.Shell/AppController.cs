@@ -162,7 +162,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
                 RefreshTranslatorStatus();
                 Changed(nameof(NanoLocalEnabled));
             }
-            server.SendStyle(value.Style);
+            if (old.Style != value.Style) server.SendStyle(value.Style);
             if (isRunning && !ReferenceEquals(old.LiveZones, value.LiveZones))
                 RebuildLiveZones();
             if (isRunning && (old.SourceLanguage != value.SourceLanguage || old.TargetLanguage != value.TargetLanguage
@@ -432,7 +432,8 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         var built = new SubtitlePipeline(reader, liveTranslator, server,
             new ReadScheduler(maxReuse: 4, deepEvery: 2, maxReuseMs: 550,
                 maxEmptyReuseMs: NanoLocalEnabled ? 300 : int.MaxValue,
-                compareToLastRead: NanoLocalEnabled), synchronizeWithVisibleText: true);
+                compareToLastRead: NanoLocalEnabled, maxPendingReuseMs: NanoLocalEnabled ? 120 : int.MaxValue), synchronizeWithVisibleText: true);
+        built.RequireFreshOcrConfirmation = NanoLocalEnabled;
         built.PairShown += liveTranslator.CommitAcceptedSubtitle;
         // Do NOT attach legacy community packs (they contain other languages).
         // No seeded phrases or hardcoded dialogue shortcuts run in the live path.

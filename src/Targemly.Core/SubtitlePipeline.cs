@@ -23,6 +23,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// ordered translation behavior for existing consumers and tests.
     /// </summary>
     public bool PreferCurrentSubtitle { get; set; }
+    public bool RequireFreshOcrConfirmation { get; set; }
     public int SupersedeSlowRequestAfterMs { get; set; } = 800;
 
     /// <summary>
@@ -266,7 +267,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             }
         }
         // Yazı tanıma uzun sürebilir; çağıranı (arayüzü) bekletmemek için iş parçacığı havuzunda yapılır.
-        var (raw, ocrMs, signature, ocrFailed, readCapturedAt) = await Task.Run(() =>
+        var (raw, ocrMs, signature, ocrFailed, readCapturedAt, reusedRead) = await Task.Run(() =>
         {
             byte[]? signature = null;
             try
@@ -276,9 +277,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 ReadPlan plan;
                 lock (gate)
                 {
-                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured);
-                    plan = schedule.Plan(signature);
-                    if (plan.Reuse) return (lastReading, lastReadMs, signature, false, lastReadCapturedAt);
+                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured, false);
+                    plan = schedule.Plan(signature, RequireFreshOcrConfirmation && stabilizer.HasPendingCandidate);
+                    if (plan.Reuse) return (lastReading, lastReadMs, signature, false, lastReadCapturedAt, true);
                 }
                 var area = RegionCropper.Crop(frame, region);
                 var readStarted = now();
@@ -287,13 +288,13 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 lock (gate)
                 {
                     // A late OCR completion must never repopulate a reset session's cache.
-                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured);
+                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured, false);
                     schedule.Record(read.Text);
                     lastReading = read;
                     lastReadMs = readMs;
                     lastReadCapturedAt = captured;
                 }
-                return (read, (int?)readMs, signature, false, captured);
+                return (read, (int?)readMs, signature, false, captured, false);
             }
             catch (Exception error)
             {
@@ -301,12 +302,12 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 // Force a fresh read on the next frame (do not reuse the old signature).
                 lock (gate)
                 {
-                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured);
+                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured, false);
                     schedule.Reset();
                 }
                 var cause = error is AggregateException aggregate ? aggregate.Flatten().InnerExceptions.FirstOrDefault() ?? error : error.GetBaseException();
                 Write($"OCR frame error: {error.GetType().Name}; cause={cause.GetType().Name}; HRESULT=0x{cause.HResult:X8}; {SubtitleLog.Excerpt(cause.Message, 180)} (previous subtitle retained, next OCR forced)");
-                return (Reading.Empty, (int?)null, signature, true, captured);
+                return (Reading.Empty, (int?)null, signature, true, captured, false);
             }
         });
         lock (gate)
@@ -353,7 +354,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             // This includes reuse/stabilizer wait in the capture-to-send metric.
             currentRead = new ReadInfo(readCapturedAt, ocrMs, reading.Confidence);
             // Bölge izi ve satırın yeri: okuma boş dönse de satırın yeri değişmediyse satır silinmez (parlak zemin).
-            var action = stabilizer.Feed(reading.Text, signature, reading.Box);
+            var action = stabilizer.Feed(reading.Text, signature, reading.Box, !RequireFreshOcrConfirmation || !reusedRead);
             // Ekranda duran kötü yeniden okuma her karede not edilir; günlüğe bir kez yazılır.
             if (stabilizer.Note is { } note && note != lastNote)
             {

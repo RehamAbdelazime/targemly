@@ -126,10 +126,11 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
 
     /// <summary>Son <see cref="Feed"/> çağrısında bırakılan satır (günlük için); her çağrıda sıfırlanır.</summary>
     public StabilizerNote? Note { get; private set; }
+    public bool HasPendingCandidate => candidate.Length >= 3 && !IsSame(candidate, sent);
 
     /// <param name="signature">Karenin bölge izi (<see cref="RegionCropper.Signature"/>); verilmezse boş okuma hep kalkma sayılır.</param>
     /// <param name="box">Okunan yazının bölgedeki yeri (bölgenin kenarlarına oranla).</param>
-    public StabilizerAction Feed(string rawText, byte[]? signature = null, TextBox? box = null)
+    public StabilizerAction Feed(string rawText, byte[]? signature = null, TextBox? box = null, bool freshObservation = true)
     {
         var time = now();
         var text = TextMatch.Normalize(rawText);
@@ -156,14 +157,14 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         goneSince = null;
         if (TextMatch.IsSimilar(text, candidate, similarity))
         {
-            candidateCount++;
+            if (freshObservation) candidateCount++;
         }
         else
         {
             DropGarbled();
             candidate = text;
             candidateRaw = rawText.Trim();
-            candidateCount = 1;
+            candidateCount = freshObservation ? 1 : 0;
             candidateSince = time;
         }
         // Daktilo efektinde metin büyürken aday değişir; tamamlanıp kararlı olunca gider.
@@ -171,9 +172,9 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         // (altyazılar geçişte üst üste solarken karışan okuma) beklemeden gitmez; geçiş süresinden uzun kararlıysa gider.
         // cleanFastPathOnly (Linux, Tesseract): noktalamayla bitse bile çöp parçalı okuma ilk karede gitmez.
         var garbled = OcrNoise.LooksGarbled(rawText) && !IsShortSpeech(rawText);
-        var ready = garbled
+        var ready = freshObservation && (garbled
             ? candidateCount >= stableFrames && time - candidateSince >= GarbledStableMs
-            : candidateCount >= stableFrames || (EndsSentence(rawText) && (!cleanFastPathOnly || LooksClean(rawText)));
+            : candidateCount >= stableFrames || (EndsSentence(rawText) && (!cleanFastPathOnly || LooksClean(rawText))));
         // Gönderilenin gürültülü yeniden okuması yeni satır değildir; TV'de aynı cümle iki kez görünmesin.
         if (IsSame(text, sent))
         {

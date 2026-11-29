@@ -182,7 +182,19 @@ public sealed class FileSettingsStore : ISettingsStore
     public void Save(UserSettings settings)
     {
         Directory.CreateDirectory(AppPaths.Data);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(settings));
+        // Write beside the destination, then replace it atomically. A failed write
+        // must not truncate the last valid settings file.
+        var temporary = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, JsonSerializer.Serialize(settings));
+            File.Move(temporary, FilePath, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
     }
 }
 

@@ -25,7 +25,7 @@ public static class SubtitleLog
     public static string DefaultPath =>
         Path.Combine(AppDataPaths.Data, "altyazi.log");
 
-    private static readonly BlockingCollection<(string? Path, string? Line, ManualResetEventSlim? Done)> Queue = new(boundedCapacity: 2000);
+    private static readonly BlockingCollection<(string? Path, string? Line, TaskCompletionSource<bool>? Done)> Queue = new(boundedCapacity: 2000);
     private static readonly object Gate = new();
     private static string? file;
     private static bool writerStarted;
@@ -54,8 +54,9 @@ public static class SubtitleLog
     public static void Flush()
     {
         lock (Gate) if (!writerStarted) return;
-        using var done = new ManualResetEventSlim();
-        if (Queue.TryAdd((null, null, done))) done.Wait(TimeSpan.FromSeconds(2));
+        // A timed-out caller must not dispose a signal the writer will still use.
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Queue.TryAdd((null, null, done))) done.Task.Wait(TimeSpan.FromSeconds(2));
     }
 
     public static void Write(string line)
@@ -88,7 +89,7 @@ public static class SubtitleLog
         {
             if (done is not null)
             {
-                done.Set();
+                done.TrySetResult(true);
                 continue;
             }
             try

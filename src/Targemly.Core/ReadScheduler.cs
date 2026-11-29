@@ -17,7 +17,7 @@ public readonly record struct ReadPlan(bool Reuse, string Text, bool Deep)
 /// </summary>
 public sealed class ReadScheduler(int changeThreshold = ReadScheduler.ChangeThreshold, int maxReuse = 20, int deepEvery = 3,
     int maxReuseMs = int.MaxValue, Func<long>? clock = null,
-    int maxEmptyReuseMs = int.MaxValue, bool compareToLastRead = false)
+    int maxEmptyReuseMs = int.MaxValue, bool compareToLastRead = false, int maxPendingReuseMs = int.MaxValue)
 {
     /// <summary>Bölge izinin (<see cref="RegionCropper.Signature"/>) boyutu: satır başına bu kadar gri örnek, bu kadar satır.</summary>
     public const int SignatureWidth = 64, SignatureHeight = 24;
@@ -34,11 +34,12 @@ public sealed class ReadScheduler(int changeThreshold = ReadScheduler.ChangeThre
     /// <summary>Her kare okunur ve boş kareler hep derin okunur.</summary>
     public static ReadScheduler Always() => new(changeThreshold: -1, maxReuse: 0, deepEvery: 1);
 
-    public ReadPlan Plan(byte[] signature)
+    public ReadPlan Plan(byte[] signature, bool pendingConfirmation = false)
     {
         var before = previous;
         if (!compareToLastRead) previous = signature;
         var reuseLimit = lastText.Length == 0 ? Math.Min(maxReuseMs, maxEmptyReuseMs) : maxReuseMs;
+        if (pendingConfirmation) reuseLimit = Math.Min(reuseLimit, maxPendingReuseMs);
         // For progressive subtitle reveal, compare with the actual OCR frame, not the
         // previous skipped frame. Small changes can otherwise accumulate unnoticed.
         if (before is not null && reused < maxReuse && now() - lastActualReadAt < reuseLimit && !Changed(before, signature))

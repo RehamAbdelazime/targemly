@@ -18,7 +18,7 @@ public sealed class DesktopCaptureStreamSession : IStreamSession
     private readonly string? targetWindowTitle;
     private readonly int screenIndex;
     private readonly CropRegion subtitleRegion;
-    private readonly AdaptiveFramePacer pacer;
+    private readonly int activeFps, idleFps;
     private CancellationTokenSource? cts;
     private Task? loopTask;
     private bool running;
@@ -29,25 +29,27 @@ public sealed class DesktopCaptureStreamSession : IStreamSession
         this.targetWindowTitle = targetWindowTitle;
         this.screenIndex = screenIndex;
         this.subtitleRegion = subtitleRegion ?? new CropRegion(0.55, 0.98, 0.08, 0.92);
-        var (activeFps, idleFps) = CapturePerformancePolicy.Rates(performance);
-        pacer = new AdaptiveFramePacer(activeFps, idleFps);
+        (activeFps, idleFps) = CapturePerformancePolicy.Rates(performance);
     }
 
     public void Start()
     {
         if (running) return;
         running = true;
-        cts = new CancellationTokenSource();
+        var source = new CancellationTokenSource();
+        cts = source;
         StateChanged?.Invoke(SessionState.Connecting);
 
-        loopTask = Task.Run(() => CaptureLoopAsync(cts.Token));
+        var token = source.Token;
+        loopTask = Task.Run(() => CaptureLoopAsync(token));
     }
 
     private async Task CaptureLoopAsync(CancellationToken token)
     {
         bool emittedStreaming = false;
         var clock = Stopwatch.StartNew();
-        pacer.Reset();
+        // A reconnect may overlap a cancelling native capture. Never share pacing state.
+        var pacer = new AdaptiveFramePacer(activeFps, idleFps);
         IReadOnlyList<WindowCaptureService.DisplayMonitorInfo>? monitorCache = null;
         long monitorCacheAt = long.MinValue;
         IntPtr cachedWindow = IntPtr.Zero;
@@ -144,7 +146,17 @@ public sealed class DesktopCaptureStreamSession : IStreamSession
     {
         if (!running) return;
         running = false;
-        cts?.Cancel();
+        var source = cts;
+        var loop = loopTask;
+        cts = null;
+        loopTask = null;
+        if (source is not null)
+        {
+            source.Cancel();
+            if (loop is null) source.Dispose();
+            else _ = loop.ContinueWith(t => { _ = t.Exception; source.Dispose(); },
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
         StateChanged?.Invoke(SessionState.Disconnected(DisconnectKind.Stopped));
     }
 
@@ -158,6 +170,6 @@ public sealed class DesktopCaptureStreamSession : IStreamSession
     public void Dispose()
     {
         Stop();
-        cts?.Dispose();
+
     }
 }
