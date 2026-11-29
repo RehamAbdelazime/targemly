@@ -307,10 +307,17 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             // This includes reuse/stabilizer wait in the capture-to-send metric.
             currentRead = new SubtitleReadInfo(readCapturedAt, ocrMs, reading.Confidence);
             // Bölge izi ve satırın yeri: okuma boş dönse de satırın yeri değişmediyse satır silinmez (parlak zemin).
-            var action = stabilizer.Feed(reading.Text, signature, reading.Box, !RequireFreshOcrConfirmation || !reusedRead);
+            var candidateText = reading.Text;
+            if (UsesLiveOwnership && !reusedRead && candidateText.Length > 0 &&
+                LiveDialogueQuality.IsSeverelyCorrupt(candidateText, ExtraWordCheck))
+            {
+                Write($"unreadable OCR: {SubtitleLog.Excerpt(candidateText)}; fresh recovery required");
+                candidateText = "";
+            }
+            var action = stabilizer.Feed(candidateText, signature, reading.Box, !RequireFreshOcrConfirmation || !reusedRead);
             if (TraceObservations)
                 Write($"observation capture={captured}; readCapture={readCapturedAt}; observed={now()}; reused={reusedRead}; ocr={ocrMs}; action={action.Kind}; raw={SubtitleLog.Excerpt(raw.Text, 500)}; filtered={SubtitleLog.Excerpt(reading.Text, 500)}");
-            ObserveSpeculation(reading.Text.Trim(), action, !reusedRead);
+            ObserveSpeculation(candidateText.Trim(), action, !reusedRead);
             if (AdaptiveProgressiveText && action.Kind == StabilizerKind.Translate)
                 Write($"source confirmation: unchanged={stabilizer.CandidateAgeMs} ms; {SubtitleLog.Excerpt(action.Text!)}");
             // Ekranda duran kötü yeniden okuma her karede not edilir; günlüğe bir kez yazılır.

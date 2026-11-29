@@ -7,7 +7,7 @@ namespace Targemly.Translation;
 
 public static class NanoPrompt
 {
-    public const string Instruction = "ترجم النص المطلوب كله للمصري الطبيعي من غير حذف أو إضافة. حافظ على مين عمل الفعل ومين وقع عليه الفعل، والمعنى والنفي والضمائر والزمن. السياق للفهم فقط، لا تترجمه ولا تخترع تفاصيل منه. راعي نوع المتكلم لو معروف وخفف الشتيمة التقيلة. اكتب الترجمة وحدها.";
+    public const string Instruction = "ترجم النص كله للمصري الطبيعي من غير حذف أو إضافة. حافظ على المعنى ومين عمل الفعل ومين وقع عليه، والنفي والضمائر والزمن. السياق للفهم فقط مش للترجمة. راعي نوع المتكلم لو معروف وخفف الشتيمة التقيلة. اكتب الترجمة وحدها.";
 
     public static string Build(string source, string? context = null, string? verifiedGender = null)
     {

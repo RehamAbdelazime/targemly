@@ -868,6 +868,21 @@ var pinkMask = TextImage.PinkTextOnly(pinkFixture);
 Check(pinkMask is not null && pinkMask.Pixels[0] == 0 && pinkMask.Pixels[4] == 255 && pinkMask.Pixels[8] == 255, "Pink ink isolated without neutral/green pixels");
 Check(TextImage.PinkTextOnly(new Frame(new byte[] { 240, 240, 240, 255 }, 1, 1, 4)) is null, "No pink ink in neutral image");
 
+var damagedReader = new AuditReader { Text = "C an h e [D?" };
+var damagedTranslator = new RecordingAuditTranslator();
+var damagedSender = new AuditSender();
+var damagedPipeline = new SubtitlePipeline(damagedReader, damagedTranslator, damagedSender, synchronizeWithVisibleText: true)
+{
+    AdaptiveProgressiveText = true, RequireFreshOcrConfirmation = true, PreferCurrentSubtitle = true
+};
+await damagedPipeline.ProcessAsync(tinyFrame, fullRegion);
+await damagedPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(damagedTranslator.Sources.Count == 0, "Unreadable OCR never enters translation");
+damagedReader.Text = "Can I help?";
+await damagedPipeline.ProcessAsync(tinyFrame, fullRegion);
+await damagedPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(damagedTranslator.Sources.SequenceEqual(new[] { "Can I help?" }), "Corrected OCR is still eligible for translation");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

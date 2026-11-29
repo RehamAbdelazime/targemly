@@ -236,6 +236,18 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
             // release the candidate, even if the wall-clock interval elapsed.
             ready &= time - candidateSince >= UnfinishedQuietMs;
         }
+        // A clipped, non-terminal substring of the visible caption is not
+        // new dialogue (recording: "knew how ... with your" loses both ends).
+        var sentFlat = AdaptiveProgressiveText ? TextMatch.Normalize(sentRaw) : "";
+        bool clippedInterior = AdaptiveProgressiveText && !EndsSentence(rawText) &&
+            text.Length < sentFlat.Length && (" " + sentFlat + " ").Contains(" " + text + " ", StringComparison.Ordinal);
+        if (clippedInterior || (AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(sentRaw, rawText) &&
+            TextMatch.IsSimilar(text, sentFlat, 0.65)))
+        {
+            // Do not update the visual baseline with a cropped reread.
+            pendingEvidence = false;
+            return StabilizerAction.None;
+        }
         // Fuzzy equality alone must not permanently swallow a genuinely
         // different clean sentence (e.g. "I can go." vs "I can't go.").
         // A conflicting near-match requires independent fresh confirmation.
@@ -252,18 +264,6 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
                 if (!cleanConflict && (!AdaptiveProgressiveText || text == TextMatch.Normalize(sentRaw))) Remember(signature, box);
                 return StabilizerAction.None;
             }
-        }
-        // A clipped, non-terminal substring of the visible caption is not
-        // new dialogue (recording: "knew how ... with your" loses both ends).
-        var sentFlat = AdaptiveProgressiveText ? TextMatch.Normalize(sentRaw) : "";
-        bool clippedInterior = AdaptiveProgressiveText && !EndsSentence(rawText) &&
-            text.Length < sentFlat.Length && (" " + sentFlat + " ").Contains(" " + text + " ", StringComparison.Ordinal);
-        if (clippedInterior || (AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(sentRaw, rawText) &&
-            TextMatch.IsSimilar(text, sentFlat, 0.65)))
-        {
-            // Do not update the visual baseline with a cropped reread.
-            pendingEvidence = false;
-            return StabilizerAction.None;
         }
         if (!ready)
         {
