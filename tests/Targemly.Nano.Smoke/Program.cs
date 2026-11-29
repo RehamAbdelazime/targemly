@@ -792,6 +792,47 @@ for (int iteration = 0; iteration < 50; iteration++)
     Check(admission.WaitingCount == 0, "Grant/cancellation race cannot leak lease");
 }
 
+// A completed response between the first conflicting fresh OCR reading
+// and confirmation must not flash on screen. If the first reading was an
+// OCR miss, publish the already completed result after recovery.
+foreach (var recoverSource in new[] { true, false })
+{
+    long uncertainClock = 0;
+    var uncertainReader = new AuditReader { Text = "Hello there." };
+    var uncertainSender = new AuditSender();
+    var uncertainTranslator = new SpeculationAuditTranslator();
+    var uncertainPipeline = new SubtitlePipeline(uncertainReader, uncertainTranslator, uncertainSender,
+        clock: () => uncertainClock, synchronizeWithVisibleText: true)
+    {
+        AdaptiveProgressiveText = true, RequireFreshOcrConfirmation = true, PreferCurrentSubtitle = true
+    };
+    await uncertainPipeline.ProcessAsync(tinyFrame, fullRegion);
+    await uncertainTranslator.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    uncertainClock = 100;
+    uncertainReader.Text = "We should leave";
+    await uncertainPipeline.ProcessAsync(tinyFrame, fullRegion);
+    uncertainTranslator.Release.TrySetResult("أهلا");
+    await uncertainPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+    Check(uncertainSender.Sent == 0, "Result during uncertain source cannot flash on display");
+    uncertainClock = 200;
+    uncertainReader.Text = recoverSource ? "Hello there." : "We should leave";
+    await uncertainPipeline.ProcessAsync(tinyFrame, fullRegion);
+    if (recoverSource)
+        Check(uncertainSender.Sent == 1 && uncertainTranslator.Sources.Count == 1, "OCR recovery publishes completed result once");
+    else
+    {
+        Check(uncertainSender.Sent == 0, "Retirement discards completed uncertain result");
+        uncertainClock = 380;
+        await uncertainPipeline.ProcessAsync(tinyFrame, fullRegion);
+        await uncertainPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Check(uncertainSender.Sent == 1 && uncertainPipeline.LastPair?.Source == "We should leave", "Only confirmed new source displayed");
+    }
+}
+var shortSpeech = new SubtitleStabilizer { AdaptiveProgressiveText = true };
+Check(shortSpeech.Feed("No.").Kind == StabilizerKind.Translate, "Two-letter spoken subtitle is not blank");
+Check(shortSpeech.Feed("Ok!").Kind == StabilizerKind.Translate, "Short spoken reply is not blank");
+Check(shortSpeech.Feed("X").Kind == StabilizerKind.None, "Isolated noise still treated as empty");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

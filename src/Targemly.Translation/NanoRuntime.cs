@@ -180,6 +180,8 @@ public sealed class NanoRuntime : IDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         var ct = timeout.Token;
+        bool dispatched = false;
+        long started = 0;
         try
         {
             long queuedAt = Stopwatch.GetTimestamp();
@@ -189,7 +191,7 @@ public sealed class NanoRuntime : IDisposable
             ct.ThrowIfCancellationRequested();
             RequireRunning();
             if (!ready) throw new TranslatorException(TranslatorStatus.EngineFailed);
-            long started = Stopwatch.GetTimestamp();
+            started = Stopwatch.GetTimestamp();
             using var req = Request(HttpMethod.Post, "v1/chat/completions");
             req.Content = JsonContent.Create(new {
                 messages = new[] { new { role = "user", content = prompt } },
@@ -197,13 +199,21 @@ public sealed class NanoRuntime : IDisposable
                 max_tokens = 128, temperature = 0, top_k = 1, top_p = 1, min_p = 0,
                 repeat_penalty = 1, seed = 42, stream = false, cache_prompt = false
             });
+            ct.ThrowIfCancellationRequested();
+            dispatched = true;
             using var response = await http.SendAsync(req, ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var translated = NanoPrompt.ReadAnswer(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
             SubtitleLog.Write($"Nano inference: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms; kind={kind}");
             return translated;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            SubtitleLog.Write(dispatched
+                ? $"Nano cancellation: HTTP dispatched; elapsed={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms; native stop unverified; kind={kind}"
+                : $"Nano cancellation: before HTTP dispatch; kind={kind}");
+            throw;
+        }
         catch (TranslatorException) { throw; }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or InvalidOperationException or JsonException or KeyNotFoundException)
         { throw new TranslatorException(TranslatorStatus.EngineFailed, error); }

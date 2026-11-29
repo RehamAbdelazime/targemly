@@ -121,6 +121,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// <summary>Şu an oyun ekranında duran satırın numarası (bölge boşalınca null).</summary>
     private int? lineOnScreen; // legacy ordered/non-adaptive policy only
     private readonly LiveSubtitleLifecycle live = new();
+    private bool liveEvidenceUncertain;
+    private sealed record DeferredLiveResult(SubtitleRequest Request, string Text, long Started, long Finished, string Outcome);
+    private DeferredLiveResult? deferredLiveResult;
     private bool UsesLiveOwnership => synchronizeWithVisibleText && AdaptiveProgressiveText;
     private int? CurrentRequestNumber => UsesLiveOwnership ? live.Current?.Number : lineOnScreen;
     private bool OwnsCurrent(SubtitleRequest request) => UsesLiveOwnership
@@ -291,6 +294,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
 
         Action? after = null;
         Action? flushed = null;
+        Action? released = null;
         lock (gate)
         {
             if (session != startedSession) return;
@@ -445,8 +449,25 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                     after = Restore(action.Text!, box);
                     break;
             }
+            if (UsesLiveOwnership && !reusedRead)
+            {
+                // Pending conflicting/blank evidence is not proof of absence.
+                // Do not start displaying a completed old result until the
+                // stabilizer resolves it. Keep the engine free in the meantime.
+                if (action.Kind == StabilizerKind.None && live.Current is not null)
+                {
+                    liveEvidenceUncertain = stabilizer.HasPendingCandidate;
+                    if (!liveEvidenceUncertain && deferredLiveResult is { } ready)
+                    {
+                        deferredLiveResult = null;
+                        Write(ready.Request, "publication resumed: source corroborated");
+                        released = CompleteLiveResult(ready);
+                    }
+                }
+            }
         }
         // Olaylar kilidin dışında çağrılır.
+        released?.Invoke();
         flushed?.Invoke();
         after?.Invoke();
     }
@@ -693,6 +714,10 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     // completion, and no obsolete queued request may keep the engine occupied.
     private void RetireLiveOwner()
     {
+        if (deferredLiveResult is { } deferred)
+            Write(deferred.Request, "publication discarded: source retired during uncertainty");
+        deferredLiveResult = null;
+        liveEvidenceUncertain = false;
         var cleared = live.Retire(now());
         pending.Clear("skipped: live source retired", Write);
         if (inFlight is { } old)
@@ -721,6 +746,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             QueuedAt = now()
         };
         live.Confirm(request);
+        liveEvidenceUncertain = false;
         Write(request, $"live source confirmed: session={session}; {SubtitleLog.Excerpt(source)}");
         if (recalled is { } restored)
         {
@@ -1046,6 +1072,27 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
 
         var finished = prepared?.Finished ?? now();
         var result = $"{prepared?.Outcome ?? probe.Outcome()} {Math.Max(0, finished - started)} ms";
+        if (UsesLiveOwnership)
+        {
+            Action? notify = null;
+            lock (gate)
+            {
+                if (request.Session != session || token.IsCancellationRequested || !live.CanPublish(request))
+                {
+                    Write(request, $"{result}, discarded: obsolete live source");
+                    return;
+                }
+                var completed = new DeferredLiveResult(request, translated, started, finished, result);
+                if (liveEvidenceUncertain)
+                {
+                    deferredLiveResult = completed;
+                    Write(request, "publication deferred: fresh source evidence uncertain");
+                }
+                else notify = CompleteLiveResult(completed);
+            }
+            notify?.Invoke();
+            return;
+        }
         lock (gate)
         {
             if (request.Session != session || request.Superseded || token.IsCancellationRequested)
@@ -1112,6 +1159,39 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         if (Upgrader is { } upgrader) _ = UpgradeAsync(upgrader, request, source, translated);
     }
 
+    // Caller holds gate. Both immediate and deferred publication use the same
+    // validation/commit transaction. No second model invocation on recovery.
+    private Action? CompleteLiveResult(DeferredLiveResult completed)
+    {
+        var (request, translated, started, finished, result) = completed;
+        if (request.Session != session || !live.CanPublish(request)) return null;
+        var source = request.Source;
+        LastError = null;
+        var shouldSend = stabilizer.ShouldSend(source, translated) ||
+            source.Split('\n').Any(row => SpeakerOf(row) is not null && MostlyLowercase(row));
+        if (!shouldSend)
+        {
+            Remember(request.Number, source, null);
+            Write(request, $"{result}, discarded: already target language");
+            return () => TranslationResult?.Invoke(null);
+        }
+        Write(request, $"{result}, gösterildi");
+        lastShown = request.Number;
+        Remember(request.Number, source, translated);
+        var metrics = Publish(request, translated, 15000, LineOrigin.Engine, (started, finished));
+        if (translator is IAcceptedSubtitleContext accepted)
+            accepted.CommitAcceptedSubtitle(source, translated);
+        var read = request.Read;
+        Write(request, $"latency breakdown: capture-to-queue={Math.Max(0, request.QueuedAt - read.CapturedAt)} ms; queue={Math.Max(0, started - request.QueuedAt)} ms; translation={Math.Max(0, finished - started)} ms; result-to-dispatch={Math.Max(0, now() - finished)} ms; OBS paint not measured");
+        return () =>
+        {
+            TranslationResult?.Invoke(null);
+            MetricsReady?.Invoke(metrics);
+            PairShown?.Invoke(source, translated);
+            if (Upgrader is { } upgrader) _ = UpgradeAsync(upgrader, request, source, translated);
+        };
+    }
+
     // Called under the pipeline gate, only after all visibility/ordering checks.
     // Both engine and pack results update the same display metadata and metrics.
     private LineMetrics Publish(SubtitleRequest request, string translated, int durationMs,
@@ -1144,6 +1224,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             sawText = false;
             lastNote = null;
             session++;
+            deferredLiveResult = null;
+            liveEvidenceUncertain = false;
             lineOnScreen = null;
             pending.Clear();
             held = null;

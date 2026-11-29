@@ -142,7 +142,7 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
     /// <summary>Son <see cref="Feed"/> çağrısında bırakılan satır (günlük için); her çağrıda sıfırlanır.</summary>
     public StabilizerNote? Note { get; private set; }
     public bool HasPendingCandidate => (AdaptiveProgressiveText && sent.Length > 0 && emptySince is not null) ||
-        candidate.Length >= 3 &&
+        (candidate.Length >= 3 || (AdaptiveProgressiveText && IsShortSpeech(candidateRaw))) &&
         (!IsSame(candidate, sent) || (AdaptiveProgressiveText &&
             (TextMatch.IsProgressiveExtension(candidateRaw, sentRaw) ||
              (EndsSentence(candidateRaw) && EndsSentence(sentRaw) && candidate != TextMatch.Normalize(sentRaw) &&
@@ -160,10 +160,11 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         // not clear a subtitle as if OCR had independently missed it again.
         if (AdaptiveProgressiveText && !freshObservation) return StabilizerAction.None;
         // 3 karakterden kısa okumalar (gürültü, tek simge) boş kare sayılır.
-        if (text.Length < 3)
+        if (text.Length < 3 && !(AdaptiveProgressiveText && IsShortSpeech(rawText)))
         {
             DropGarbled();
             candidate = "";
+            candidateRaw = "";
             candidateCount = 0;
             emptySince ??= time;
             if (sent.Length == 0) return StabilizerAction.None;
@@ -339,6 +340,7 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         sentRaw = "";
         lastSeen = null;
         candidate = "";
+        candidateRaw = "";
         candidateCount = 0;
         garbledPending = "";
     }
@@ -346,6 +348,7 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
     public StabilizerAction Reset()
     {
         candidate = "";
+        candidateRaw = "";
         candidateCount = 0;
         garbledPending = "";
         Note = null;
