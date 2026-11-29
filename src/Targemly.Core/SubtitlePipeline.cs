@@ -225,6 +225,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// (kilit tutulurken çağrılır).
     /// </summary>
     public Action<string>? Log { get; set; }
+    public bool TraceObservations { get; set; }
+    public int SessionGeneration { get { lock (gate) return session; } }
     /// <summary>Paket isabetinde satırın geldiği paket (günlük için; bilinmiyorsa null).</summary>
     public Func<string?>? PackName { get; set; }
 
@@ -234,13 +236,14 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
 
     /// <summary>Okuma çeviriyi beklemez; böylece çeviri sürerken gelen satırlar da yakalanır.</summary>
     /// <param name="capturedAt">Karenin geldiği an (aynı saatle); verilmezse şimdi. Gecikme bu andan ölçülür.</param>
-    public async Task ProcessAsync(Frame frame, CropRegion region, long? capturedAt = null)
+    public async Task ProcessAsync(Frame frame, CropRegion region, long? capturedAt = null, int? expectedSession = null)
     {
         var captured = capturedAt ?? now();
         // Okuma sürerken hat sıfırlandıysa (çeviri durdu, hat yeniden kuruldu) bu karenin sonucu yeni oturuma karışmaz.
         int startedSession;
         lock (gate)
         {
+            if (expectedSession is { } expected && expected != session) return;
             startedSession = session;
             if (!sawFrame)
             {
@@ -261,7 +264,11 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             }
             // Preserve the current subtitle on transient reader failures. Only an
             // actual successful empty OCR read may advance the blank-frame timer.
-            if (ocrFailed) return;
+            if (ocrFailed)
+            {
+                if (TraceObservations) Write($"observation capture={captured}; failed=true");
+                return;
+            }
         }
         var area = new TextBox(region.Left, region.Top, region.Right, region.Bottom);
         var reading = SubtitleReadingFilter.Apply(raw, area, ExtraWordCheck, LineFilter, TidySpeakersAndHeadings);
@@ -281,6 +288,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             currentRead = new SubtitleReadInfo(readCapturedAt, ocrMs, reading.Confidence);
             // Bölge izi ve satırın yeri: okuma boş dönse de satırın yeri değişmediyse satır silinmez (parlak zemin).
             var action = stabilizer.Feed(reading.Text, signature, reading.Box, !RequireFreshOcrConfirmation || !reusedRead);
+            if (TraceObservations)
+                Write($"observation capture={captured}; readCapture={readCapturedAt}; observed={now()}; reused={reusedRead}; ocr={ocrMs}; action={action.Kind}; raw={SubtitleLog.Excerpt(raw.Text, 500)}; filtered={SubtitleLog.Excerpt(reading.Text, 500)}");
             ObserveSpeculation(reading.Text.Trim(), action, !reusedRead);
             if (AdaptiveProgressiveText && action.Kind == StabilizerKind.Translate)
                 Write($"source confirmation: unchanged={stabilizer.CandidateAgeMs} ms; {SubtitleLog.Excerpt(action.Text!)}");

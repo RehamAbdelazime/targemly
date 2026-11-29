@@ -610,6 +610,40 @@ Check(evidenceReader.Read(tinyFrame) == strongEvidence.Text && evidenceReader.St
 strongEvidence.Text = "It is the remote to my dad's TV.";
 Check(evidenceReader.Read(tinyFrame) == strongEvidence.Text && evidenceReader.StrongRuns == 2, "Old strong OCR result cannot certify a new frame");
 
+// Latest-frame backpressure: finish active A, jump directly to newest C,
+// never run older B after C. Reset invalidates old delivery and worker leases.
+var mailbox = new LatestFrameMailbox<string>();
+var epoch = mailbox.Generation;
+var lease = mailbox.Offer("A", 10, 10, epoch);
+Check(lease.Kind == FrameGate.EntryKind.Enter, "First capture owns mailbox");
+Check(mailbox.Offer("B", 20, 20, epoch).Kind == FrameGate.EntryKind.Busy, "Busy capture retained");
+mailbox.Offer("C", 30, 30, epoch);
+mailbox.Offer("out-of-order", 25, 35, epoch);
+Check(mailbox.TakeNext(lease.Token, 40) == "C", "Newest capture wins without FIFO");
+Check(!mailbox.WaitForIdleAsync().IsCompleted, "Drain remains active");
+Check(mailbox.TakeNext(lease.Token, 50) is null && mailbox.WaitForIdleAsync().IsCompleted, "Idle after final frame");
+var oldLease = mailbox.Offer("old", 60, 60, epoch);
+mailbox.Reset();
+Check(mailbox.Offer("old delivery", 70, 70, epoch).Kind == FrameGate.EntryKind.Busy, "Pre-reset delivery rejected");
+var newLease = mailbox.Offer("new", 80, 80, mailbox.Generation);
+mailbox.Offer("newest", 90, 90, mailbox.Generation);
+Check(mailbox.TakeNext(oldLease.Token, 100) is null, "Old lease cannot consume new session");
+Check(mailbox.TakeNext(newLease.Token, 100) == "newest", "New session retains its own work");
+mailbox.TakeNext(newLease.Token, 110);
+var stalled = mailbox.Offer("stalled", 120, 120, mailbox.Generation);
+Check(mailbox.Offer("watchdog", 120 + FrameGate.DefaultStuckAfterMs, 120 + FrameGate.DefaultStuckAfterMs, mailbox.Generation).Kind == FrameGate.EntryKind.Stuck, "Existing watchdog detects stalled owner");
+Check(mailbox.Offer("blocked", 20000, 20000, mailbox.Generation).Kind == FrameGate.EntryKind.Busy, "No overlapping OCR before replacement");
+mailbox.Reset();
+
+var cropReads = 0;
+var cropReader = new SubtitleFrameReader(new CountingReader(() => cropReads++), new ReadScheduler(), () => 0);
+var cropLock = new object();
+await cropReader.ReadAsync(tinyFrame, fullRegion, 0, cropLock, () => true, () => false, _ => {});
+await cropReader.ReadAsync(tinyFrame, fullRegion, 1, cropLock, () => true, () => false, _ => {});
+Check(cropReads == 1, "Identical crop can reuse OCR");
+await cropReader.ReadAsync(tinyFrame, new CropRegion(0.5, 1, 0, 1), 2, cropLock, () => true, () => false, _ => {});
+Check(cropReads == 2, "Different crop invalidates old OCR evidence even with identical pixels");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

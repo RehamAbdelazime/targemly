@@ -11,6 +11,8 @@ internal sealed class SubtitleFrameReader(ITextReader reader, ReadScheduler sche
     private Reading lastReading = Reading.Empty;
     private int? lastReadMs;
     private long lastReadCapturedAt;
+    private CropRegion? lastRegion;
+    private (int Width, int Height)? lastDimensions;
 
     internal readonly record struct Result(Reading Reading, int? OcrMs, byte[]? Signature,
         bool Failed, long CapturedAt, bool Reused);
@@ -29,6 +31,17 @@ internal sealed class SubtitleFrameReader(ITextReader reader, ReadScheduler sche
                 lock (gate)
                 {
                     if (!isCurrent()) return new Result(Reading.Empty, null, signature, true, captured, false);
+                    // Identical small signatures from different crops or resolutions
+                    // are not independent observations of the same source.
+                    if (lastRegion != region || lastDimensions != (frame.Width, frame.Height))
+                    {
+                        schedule.Reset();
+                        lastReading = Reading.Empty;
+                        lastReadMs = null;
+                        lastReadCapturedAt = 0;
+                        lastRegion = region;
+                        lastDimensions = (frame.Width, frame.Height);
+                    }
                     plan = schedule.Plan(signature, pendingConfirmation());
                     if (plan.Reuse) return new Result(lastReading, lastReadMs, signature, false, lastReadCapturedAt, true);
                 }
@@ -69,6 +82,8 @@ internal sealed class SubtitleFrameReader(ITextReader reader, ReadScheduler sche
         lastReading = Reading.Empty;
         lastReadMs = null;
         lastReadCapturedAt = 0;
+        lastRegion = null;
+        lastDimensions = null;
         schedule.Reset();
     }
 }

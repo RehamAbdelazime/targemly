@@ -53,8 +53,8 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     private volatile bool disposed;
     public bool OverlayServerReady => serverStarted;
     public Task EnsureOverlayServerAsync() => StartServerAsync();
-    private IStreamSession? session;
-    private SubtitlePipeline? pipeline;
+    private volatile IStreamSession? session;
+    private volatile SubtitlePipeline? pipeline;
     private LiveZoneCoordinator? liveZones;
     public event Action<int, string, string>? LiveZoneTranslated;
     public event Action<int, string>? LiveZoneStatusChanged;
@@ -64,7 +64,11 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     /// <summary>Oyundaki altyazının son görüldüğü yer; deneme altyazısı OBS overlay'de oraya yerleşir.</summary>
     private TextBox? lastSubtitleBox;
     /// <summary>Hatta aynı anda tek kare girer; durdurma ve yeni hat kapıyı sıfırlar, takılan okuma hattı yeniden kurdurur (CouchSubs 7175247).</summary>
-    private readonly FrameGate frameGate = new();
+    private sealed record FrameWork(Frame Image, SubtitlePipeline Pipeline, CropRegion Region,
+        long CapturedAt, int PipelineSession);
+    private readonly LatestFrameMailbox<FrameWork> frameGate = new();
+    /// <summary>Opt-in per-frame diagnostics for reproducible replay only.</summary>
+    public bool TraceLiveObservations { get; set; }
     private readonly PreviewFrameLimiter previewLimiter = new(intervalMs: 200);
     private int previewGeneration;
 
@@ -255,6 +259,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         SubtitlesPaused = pause;
         if (pause)
         {
+            frameGate.Reset();
             pipeline?.Reset();
             server.Clear();
             liveZones?.Dispose();
@@ -354,8 +359,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         previewLimiter.Reset();
         subtitleLocator = CreateSubtitleLocator();
         DetachStream();
-        pipeline?.Reset();
+        var oldPipeline = pipeline;
         pipeline = null;
+        oldPipeline?.Reset();
         liveZones?.Dispose();
         liveZones = null;
         // Yeni "Başlat" eski oturumdan kalan (belki takılmış) okumayı beklemeden temiz başlar.
@@ -403,7 +409,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         });
         stream.FrameReceived += frame =>
         {
-            if (ReferenceEquals(session, stream)) HandleFrame(frame);
+            HandleFrame(frame, stream);
         };
         stream.Start();
     }
@@ -455,8 +461,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     private void MakePipeline()
     {
         InvalidateManualWork();
-        pipeline?.Reset();
+        var oldPipeline = pipeline;
         pipeline = null;
+        oldPipeline?.Reset();
         // Eski hatta süren okuma beklenmez; yeni hat ilk karesini hemen alır.
         frameGate.Reset();
         ActiveSourceLanguage = settings.SourceLanguage;
@@ -547,6 +554,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
               source.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length <= 3));
         // Altyazı günlüğü (altyazi.log): okunan satırlar ve akıbetleri; gösterilen çevirinin kendisi de yazılır.
         built.Log = SubtitleLog.Write;
+        built.TraceObservations = TraceLiveObservations;
         built.MetricsReady += metrics => post(() =>
         {
             if (ReferenceEquals(pipeline, built) && !subtitlesPaused && !disposed)
@@ -652,6 +660,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         if (state.Phase == SessionPhase.Disconnected)
         {
             InvalidateManualWork();
+            frameGate.Reset();
             pipeline?.Reset();
             server.Clear();
             liveZones?.Dispose();
@@ -662,9 +671,12 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     public void FeedFrame(Frame frame) => HandleFrame(frame);
     public void ClearLastFrame() => post(() => LastFrame = null);
 
-    private async void HandleFrame(Frame frame)
+    private void HandleFrame(Frame frame, IStreamSession? source = null)
     {
-        if (disposed) return;
+        var generation = frameGate.Generation;
+        var current = pipeline;
+        var pipelineSession = current?.SessionGeneration;
+        if (disposed || (source is not null && !ReferenceEquals(session, source))) return;
         // Timestamp source delivery before preview/zone work. Acquisition and OBS paint remain outside this measurement.
         var deliveredAt = Environment.TickCount64;
         // Preview is not the video pipeline: cap WPF notifications/copies to 5 FPS.
@@ -672,23 +684,22 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         // queued update from a stopped/restarted session.
         if (previewLimiter.ShouldPublish(Environment.TickCount64))
         {
-            var generation = Volatile.Read(ref previewGeneration);
+            var previewEpoch = Volatile.Read(ref previewGeneration);
             post(() =>
             {
-                if (generation == Volatile.Read(ref previewGeneration)) LastFrame = frame;
+                if (previewEpoch == Volatile.Read(ref previewGeneration)) LastFrame = frame;
             });
         }
         // Duraklatıldıysa kare yalnız ek bölgeler ve serbest alan için saklanır; altyazı okunmaz.
         liveZones?.OfferFrame(frame);
         if (subtitlesPaused) return;
         TryFindSubtitles(frame);
-        // Önceki kare hâlâ işleniyorsa bu kare atlanır; okuma kareleri biriktirmez.
-        var current = pipeline;
-        if (current is null) return;
-        var entry = frameGate.TryEnter(Environment.TickCount64);
+        if (current is null || pipelineSession is null || !ReferenceEquals(current, pipeline) ||
+            (source is not null && !ReferenceEquals(session, source))) return;
+        var work = new FrameWork(frame, current, ActiveRegion, deliveredAt, pipelineSession.Value);
+        var entry = frameGate.Offer(work, deliveredAt, Environment.TickCount64, generation);
         if (entry.Kind == FrameGate.EntryKind.Stuck)
         {
-            // Okuma bitmedi: önizleme canlıyken altyazı hiç gelmiyordu ve ancak uygulamayı kapatıp açmak düzeltiyordu.
             SubtitleLog.Write($"okuma {entry.Ms} ms'dir bitmedi; okuma hattı yeniden kuruldu");
             post(() =>
             {
@@ -697,22 +708,35 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             });
             return;
         }
-        if (entry.Kind != FrameGate.EntryKind.Enter) return;
-        try
+        if (entry.Kind == FrameGate.EntryKind.Enter) _ = DrainFramesAsync(work, entry.Token);
+    }
+
+    private async Task DrainFramesAsync(FrameWork first, int token)
+    {
+        FrameWork? work = first;
+        while (work is not null)
         {
-            await current.ProcessAsync(frame, ActiveRegion, deliveredAt);
+            try
+            {
+                if (!disposed && !subtitlesPaused && ReferenceEquals(pipeline, work.Pipeline))
+                    await work.Pipeline.ProcessAsync(work.Image, work.Region, work.CapturedAt, work.PipelineSession)
+                        .ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                SubtitleLog.Write($"live OCR pipeline frame failed: {error.GetType().Name}");
+            }
+            work = frameGate.TakeNext(token, Environment.TickCount64);
         }
-        catch (Exception error)
-        {
-            // A single frame error must not terminate the livestream, but a
-            // silent failure makes a frozen subtitle pipeline impossible to debug.
-            // Keep the error type only: never log API keys or user file paths.
-            SubtitleLog.Write($"live OCR pipeline frame failed: {error.GetType().Name}");
-        }
-        finally
-        {
-            frameGate.Leave(entry.Token);
-        }
+    }
+
+    /// <summary>Replay source is at EOF: drain the newest captured frame and
+    /// any confirmed translation rather than sleeping for an assumed duration.</summary>
+    public async Task WaitForReplayDrainAsync()
+    {
+        await frameGate.WaitForIdleAsync().ConfigureAwait(false);
+        if (pipeline is { } current)
+            await current.WaitForTranslationsAsync().ConfigureAwait(false);
     }
 
     private volatile AutoSubtitleLocator subtitleLocator;
