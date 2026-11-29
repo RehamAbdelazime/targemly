@@ -291,7 +291,44 @@ var newLocator = new AutoSubtitleLocator(() => new CountingReader(() => Interloc
     clock: () => locateClock);
 await newLocator.OfferAsync(tinyFrame);
 Check(scans == 3 && newLocator.Current is null, "New source starts with independent locator state");
-Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation and locator smoke checks passed.");
+// OCR failure is not a successful empty observation, and must force a fresh read.
+long readClock = 0;
+var flaky = new FlakyAuditReader();
+var captureSender = new AuditSender();
+var readyTranslator = new AuditTranslator();
+readyTranslator.Result.SetResult("أهلا بيك.");
+var readPipeline = new SubtitlePipeline(flaky, readyTranslator, captureSender,
+    new ReadScheduler(maxReuse: 20, maxReuseMs: 500, clock: () => readClock),
+    clock: () => readClock, synchronizeWithVisibleText: true);
+await readPipeline.ProcessAsync(tinyFrame, fullRegion);
+await readPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(captureSender.Sent == 1 && flaky.Reads == 1, "Initial OCR publication");
+readClock = 100;
+await readPipeline.ProcessAsync(tinyFrame, fullRegion);
+Check(flaky.Reads == 1, "Unchanged frame reuses OCR");
+flaky.Fail = true;
+readClock = 600;
+await readPipeline.ProcessAsync(tinyFrame, fullRegion);
+Check(flaky.Reads == 2 && readPipeline.LastPair is not null, "OCR failure retains subtitle");
+flaky.Fail = false;
+readClock = 601;
+await readPipeline.ProcessAsync(tinyFrame, fullRegion);
+Check(flaky.Reads == 3 && captureSender.Sent == 1, "OCR failure forces next fresh read");
+// A reset while native OCR is in progress must not refill the next session cache.
+var blocking = new BlockingAuditReader();
+var resetSender = new AuditSender();
+var resetPipeline = new SubtitlePipeline(blocking, readyTranslator, resetSender);
+var pendingRead = resetPipeline.ProcessAsync(tinyFrame, fullRegion);
+await blocking.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+resetPipeline.Reset();
+blocking.Release.SetResult(true);
+await pendingRead.WaitAsync(TimeSpan.FromSeconds(5));
+await resetPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(resetSender.Sent == 0 && resetPipeline.LastPair is null, "Reset rejects stale native OCR");
+await resetPipeline.ProcessAsync(tinyFrame, fullRegion);
+await resetPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(resetSender.Sent == 1 && blocking.Reads == 2, "New session obtains fresh OCR");
+Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator and OCR ownership smoke checks passed.");
 
 sealed class AuditReader : ITextReader
 {
@@ -322,4 +359,30 @@ sealed class AuditTranslator : ITextTranslator
 sealed class CountingReader(Action count) : ITextReader
 {
     public string Read(Frame image) { count(); return ""; }
+}
+
+sealed class FlakyAuditReader : ITextReader
+{
+    public bool Fail { get; set; }
+    public int Reads { get; private set; }
+    public string Read(Frame image)
+    {
+        Reads++;
+        if (Fail) throw new InvalidOperationException("Test OCR failure");
+        return "Hello there.";
+    }
+}
+
+sealed class BlockingAuditReader : ITextReader
+{
+    public int Reads { get; private set; }
+    public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<bool> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public string Read(Frame image)
+    {
+        Reads++;
+        Started.TrySetResult(true);
+        Release.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        return "Hello there.";
+    }
 }

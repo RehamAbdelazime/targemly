@@ -89,7 +89,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     private readonly object gate = new();
     private readonly Func<long> now = clock ?? DefaultClock;
     /// <summary>Varsayılanı her kareyi okur; uygulama gereksiz okumaları atlayan planı verir.</summary>
-    private readonly ReadScheduler schedule = scheduler ?? ReadScheduler.Always();
+    private readonly SubtitleFrameReader frameReader = new(reader, scheduler ?? ReadScheduler.Always(), clock ?? DefaultClock);
     private readonly SubtitleStabilizer stabilizer = new(
         clock: clock ?? DefaultClock,
         // A 350ms transient OCR blank could terminate a 2-second caption *before*
@@ -118,16 +118,11 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     private readonly Dictionary<string, long> shownAt = [];
     /// <summary>Okuma durdurulunca artar; önceki oturumdan dönen çeviriler gösterilmez.</summary>
     private int session;
-    /// <summary>Son okunan satırlar; kare değişmediyse yeniden okunmaz, bunlar kullanılır.</summary>
-    private Reading lastReading = Reading.Empty;
     /// <summary>Oturumun (hat kurulunca ya da sıfırlanınca) başladığı an; ilk karenin ne kadar sonra geldiği günlüğe yazılır.</summary>
     private long sessionStart = (clock ?? DefaultClock)();
     private bool sawFrame;
     private bool sawText;
     private StabilizerNote? lastNote;
-    /// <summary>Son gerçek okumanın süresi (ms); kare değişmediği için yeniden okunmayınca bu kullanılır.</summary>
-    private int? lastReadMs;
-    private long lastReadCapturedAt;
     /// <summary>Son işlenen karenin okuma bilgisi; o karede doğrulanan satırın isteğine eklenir (ölçümler için).</summary>
     private ReadInfo? currentRead;
 
@@ -266,50 +261,10 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 Write($"ilk kare: oturum başından {now() - sessionStart} ms sonra");
             }
         }
-        // Yazı tanıma uzun sürebilir; çağıranı (arayüzü) bekletmemek için iş parçacığı havuzunda yapılır.
-        var (raw, ocrMs, signature, ocrFailed, readCapturedAt, reusedRead) = await Task.Run(() =>
-        {
-            byte[]? signature = null;
-            try
-            {
-                // Sample in-place first: unchanged frames need no BGRA crop or OCR.
-                signature = RegionCropper.Signature(frame, region);
-                ReadPlan plan;
-                lock (gate)
-                {
-                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured, false);
-                    plan = schedule.Plan(signature, RequireFreshOcrConfirmation && stabilizer.HasPendingCandidate);
-                    if (plan.Reuse) return (lastReading, lastReadMs, signature, false, lastReadCapturedAt, true);
-                }
-                var area = RegionCropper.Crop(frame, region);
-                var readStarted = now();
-                var read = reader.ReadLines(area, plan.Deep);
-                var readMs = (int)Math.Clamp(now() - readStarted, 0, int.MaxValue);
-                lock (gate)
-                {
-                    // A late OCR completion must never repopulate a reset session's cache.
-                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured, false);
-                    schedule.Record(read.Text);
-                    lastReading = read;
-                    lastReadMs = readMs;
-                    lastReadCapturedAt = captured;
-                }
-                return (read, (int?)readMs, signature, false, captured, false);
-            }
-            catch (Exception error)
-            {
-                // An OCR exception is not evidence that the subtitle disappeared.
-                // Force a fresh read on the next frame (do not reuse the old signature).
-                lock (gate)
-                {
-                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured, false);
-                    schedule.Reset();
-                }
-                var cause = error is AggregateException aggregate ? aggregate.Flatten().InnerExceptions.FirstOrDefault() ?? error : error.GetBaseException();
-                Write($"OCR frame error: {error.GetType().Name}; cause={cause.GetType().Name}; HRESULT=0x{cause.HResult:X8}; {SubtitleLog.Excerpt(cause.Message, 180)} (previous subtitle retained, next OCR forced)");
-                return (Reading.Empty, (int?)null, signature, true, captured, false);
-            }
-        });
+        var (raw, ocrMs, signature, ocrFailed, readCapturedAt, reusedRead) =
+            await frameReader.ReadAsync(frame, region, captured, gate,
+                () => session == startedSession,
+                () => RequireFreshOcrConfirmation && stabilizer.HasPendingCandidate, Write);
         lock (gate)
         {
             if (session != startedSession)
@@ -321,24 +276,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             // actual successful empty OCR read may advance the blank-frame timer.
             if (ocrFailed) return;
         }
-        // Kumanda ipuçları ("R2 Swing") altyazı değildir; çevrilmez, yeri de altyazının yerine katılmaz.
-        // Yazı tanımanın uydurduğu sözcük çöpleri ("ou$3e") de çevirmene gitmez.
-        // Alandaki menü ve köşe göstergeleri de altyazı değildir; yalnız altyazı bloğu çevrilir ve kutusu ona göre olur.
         var area = new TextBox(region.Left, region.Top, region.Right, region.Bottom);
-        var cleaned = raw.WithoutButtonPrompts().WithoutOcrNoise();
-        // Karışan harfler ("nol" → "not", "Io" → "to") sözcük denetimi varsa onarılır.
-        if (ExtraWordCheck is { } wordCheck)
-            cleaned = new Reading(cleaned.Lines.Select(line => line with { Text = OcrConfusions.Repair(line.Text, wordCheck) }));
-        // Uygulama altyazı satırlarını kendisi seçebilir (otomatik algılama): okunan alan geniştir, satırlar süzülür.
-        if (LineFilter is { } filter) cleaned = filter(cleaned, area);
-        var reading = cleaned.SubtitleBlock(area);
-        // Ayrı satırdaki konuşmacı adı söze eklenir; yalnız başlık ve ekran yazısından oluşan okuma çevrilmez.
-        if (TidySpeakersAndHeadings) reading = reading.WithSpeakerLine().WithoutHeadings();
-        // Büyük harfli addaki küçük okunan harfler ("ENzo:") paketten gelen çeviride de düzgün görünsün.
-        // Art arda iki addan öndeki ("HSS: GAETANO: …") sahneden okunan çöptür.
-        static string Labels(string text) => SpeakerNames.FixLabelCaps(SpeakerNames.WithoutLeadingJunkLabel(text));
-        if (reading.Lines.Any(line => Labels(line.Text) != line.Text))
-            reading = new Reading(reading.Lines.Select(line => line with { Text = Labels(line.Text) }));
+        var reading = SubtitleReadingFilter.Apply(raw, area, ExtraWordCheck, LineFilter, TidySpeakersAndHeadings);
 
         Action? after = null;
         Action? flushed = null;
@@ -1091,11 +1030,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             LastError = null;
             LastOrigin = null;
             PackHits = 0;
-            lastReading = Reading.Empty;
-            lastReadMs = null;
-            lastReadCapturedAt = 0;
             currentRead = null;
-            schedule.Reset();
+            frameReader.Reset();
             if (stabilizer.Reset() == StabilizerAction.Clear) sender.Clear();
         }
     }
