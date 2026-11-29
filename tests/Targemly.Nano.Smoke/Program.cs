@@ -644,6 +644,61 @@ Check(cropReads == 1, "Identical crop can reuse OCR");
 await cropReader.ReadAsync(tinyFrame, new CropRegion(0.5, 1, 0, 1), 2, cropLock, () => true, () => false, _ => {});
 Check(cropReads == 2, "Different crop invalidates old OCR evidence even with identical pixels");
 
+// An old source ID may never regain ownership, even when the exact text
+// returns (ABA). A displayed snapshot is valid only for its own revision.
+var ownership = new LiveSubtitleLifecycle();
+var ownerA = new SubtitleRequest(1, "Hello.", null, 1);
+ownership.Confirm(ownerA);
+Check(ownership.CanPublish(ownerA), "Current revision owns publication");
+var showA = ownership.Publish(ownerA, "أهلا", LineOrigin.Engine, 15000);
+Check(!ownership.CanPublish(ownerA) && ownership.IsCurrentDisplay(showA.Version), "One accepted publication");
+var hideA = ownership.Retire(10)!;
+Check(!ownership.Owns(ownerA) && !ownership.IsCurrentDisplay(showA.Version), "Retirement revokes source and queued display");
+Check(ownership.RecallImmediatelyRetired("Hello.")?.Request == ownerA, "Immediate dropout may reuse accepted translation");
+var ownerB = new SubtitleRequest(2, "Goodbye.", null, 1);
+ownership.Confirm(ownerB);
+Check(ownership.RecallImmediatelyRetired("Hello.") is null && !ownership.Owns(ownerA), "New source invalidates historical recall");
+var showB = ownership.Publish(ownerB, "سلام", LineOrigin.Engine, 15000);
+Check(!ownership.IsCurrentDisplay(hideA.Version) && ownership.IsCurrentDisplay(showB.Version), "Stale clear cannot erase newer display");
+ownership.Retire(20);
+var ownerAgain = new SubtitleRequest(3, "Hello.", null, 1);
+ownership.Confirm(ownerAgain);
+Check(!ownership.CanPublish(ownerA) && ownership.CanPublish(ownerAgain), "Same text new revision is not old request");
+var resetDisplay = ownership.Reset(30);
+Check(!ownership.CanPublish(ownerAgain) && ownership.IsCurrentDisplay(resetDisplay.Version), "Reset invalidates every old revision");
+
+// Integration: A -> B -> A within restore window. The last A needs a new
+// request/context, not a historical request ID or a replay of old translation.
+long ownerClock = 0;
+var ownerReader = new AuditReader { Text = "Hello there." };
+var ownerSender = new AuditSender();
+var ownerTranslator = new RecordingAuditTranslator();
+var ownerPipeline = new SubtitlePipeline(ownerReader, ownerTranslator, ownerSender,
+    clock: () => ownerClock, synchronizeWithVisibleText: true)
+{
+    AdaptiveProgressiveText = true, RequireFreshOcrConfirmation = true, PreferCurrentSubtitle = true
+};
+var displays = new List<LiveSubtitleDisplay>();
+ownerPipeline.LiveDisplayChanged += displays.Add;
+await ownerPipeline.ProcessAsync(tinyFrame, fullRegion);
+await ownerPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+ownerClock = 100;
+ownerReader.Text = "We should leave.";
+await ownerPipeline.ProcessAsync(tinyFrame, fullRegion);
+await ownerPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+ownerClock = 200;
+ownerReader.Text = "Hello there.";
+await ownerPipeline.ProcessAsync(tinyFrame, fullRegion);
+await ownerPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(ownerTranslator.Sources.SequenceEqual(new[] { "Hello there.", "We should leave.", "Hello there." }),
+    "Intervening source forces new translation, not old recall");
+Check(displays.Count(x => x.Text is not null) == 3 &&
+    displays.Where(x => x.Text is null).Count() == 2 &&
+    displays.Take(displays.Count - 1).All(x => !ownerPipeline.IsCurrentLiveDisplay(x.Version)),
+    "Exactly one version owns the UI");
+ownerPipeline.Reset();
+Check(displays.Last().Text is null && ownerPipeline.IsCurrentLiveDisplay(displays.Last().Version), "Reset sends authoritative clear");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

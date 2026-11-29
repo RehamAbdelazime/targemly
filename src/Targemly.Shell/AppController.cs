@@ -463,6 +463,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         var oldPipeline = pipeline;
         pipeline = null;
         oldPipeline?.Reset();
+        SubtitlesCleared?.Invoke();
         // Eski hatta süren okuma beklenmez; yeni hat ilk karesini hemen alır.
         frameGate.Reset();
         ActiveSourceLanguage = settings.SourceLanguage;
@@ -559,6 +560,22 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             if (ReferenceEquals(pipeline, built) && !subtitlesPaused && !disposed)
                 MetricsText = metrics.Summary(text);
         });
+        if (NanoLocalEnabled)
+        {
+            built.LiveDisplayChanged += display => post(() =>
+            {
+                // Recheck at consumption, not merely when the callback was queued.
+                if (!ReferenceEquals(pipeline, built) || subtitlesPaused || disposed ||
+                    !built.IsCurrentLiveDisplay(display.Version)) return;
+                if (display.Text is not { } translated)
+                {
+                    SubtitlesCleared?.Invoke();
+                    return;
+                }
+                LiveSubtitleShown?.Invoke(translated, display.DurationMs,
+                    display.Box ?? lastSubtitleBox);
+            });
+        }
         built.PairShown += (source, translation) =>
         {
             translation = PublicStreamTextGuard.Sanitize(translation);
@@ -575,7 +592,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
                 var targetBox = box ?? lastSubtitleBox ?? (ActiveRegion is { } r
                     ? new TextBox(r.Left, r.Top, r.Right, r.Bottom)
                     : null);
-                LiveSubtitleShown?.Invoke(translation, ms, targetBox);
+                if (!built.AdaptiveProgressiveText) LiveSubtitleShown?.Invoke(translation, ms, targetBox);
                 // History persistence/list rebuilding is not a prerequisite for overlay dispatch.
                 AddToHistory(source, translation, origin);
             });

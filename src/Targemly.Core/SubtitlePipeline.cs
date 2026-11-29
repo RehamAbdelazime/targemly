@@ -119,7 +119,21 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     private CancellationTokenSource? inFlightCancel;
     private Task pump = Task.CompletedTask;
     /// <summary>Şu an oyun ekranında duran satırın numarası (bölge boşalınca null).</summary>
-    private int? lineOnScreen;
+    private int? lineOnScreen; // legacy ordered/non-adaptive policy only
+    private readonly LiveSubtitleLifecycle live = new();
+    private bool UsesLiveOwnership => synchronizeWithVisibleText && AdaptiveProgressiveText;
+    private int? CurrentRequestNumber => UsesLiveOwnership ? live.Current?.Number : lineOnScreen;
+    private bool OwnsCurrent(SubtitleRequest request) => UsesLiveOwnership
+        ? live.Owns(request)
+        : request.Number == lineOnScreen;
+
+    /// <summary>Dispatched in source order under the gate; subscribers must
+    /// enqueue lightweight UI work only, never block on the UI thread.</summary>
+    public event Action<LiveSubtitleDisplay>? LiveDisplayChanged;
+    public bool IsCurrentLiveDisplay(long version)
+    {
+        lock (gate) return live.IsCurrentDisplay(version);
+    }
     private readonly SubtitleRecall recall = new(RememberedPairs, RereadWithinMs);
     /// <summary>Okuma durdurulunca artar; önceki oturumdan dönen çeviriler gösterilmez.</summary>
     private int session;
@@ -167,7 +181,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         if (speech.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Count(word => word.Any(char.IsLetter)) < UpgradeMinWords) return;
         await Task.Delay(UpgradeDelayMs).ConfigureAwait(false);
         lock (gate)
-            if (request.Session != session || request.Number != lineOnScreen || lastShown != request.Number) return;
+            if (request.Session != session || !OwnsCurrent(request) || lastShown != request.Number) return;
         string better;
         var started = now();
         try { better = PublicStreamTextGuard.Sanitize((await upgrader.TranslateAsync(source).ConfigureAwait(false)).Trim()); }
@@ -179,7 +193,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         }
         lock (gate)
         {
-            if (request.Session != session || request.Number != lineOnScreen || lastShown != request.Number)
+            if (request.Session != session || !OwnsCurrent(request) || lastShown != request.Number)
             {
                 Write(request, $"iyileştirme {now() - started} ms, geç: satır kalktı");
                 return;
@@ -196,6 +210,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             LastPair = (source, better);
             // Satır yeniden okunup geri gelirse (Restore) iyileşmiş çeviri gösterilsin.
             Remember(request.Number, source, better);
+            if (UsesLiveOwnership)
+                LiveDisplayChanged?.Invoke(live.Publish(request, better, LineOrigin.Engine, 15000));
         }
         PairImproved?.Invoke(source, better);
     }
@@ -393,17 +409,21 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             switch (action.Kind)
             {
                 case StabilizerKind.Retire:
-                    RetireVisibleSource();
-                    sender.Clear();
+                    if (UsesLiveOwnership) RetireLiveOwner();
+                    else { RetireVisibleSource(); sender.Clear(); }
                     Write("source retired: corroborated new text is still stabilizing");
                     break;
                 case StabilizerKind.Clear:
-                    if (AdaptiveProgressiveText && synchronizeWithVisibleText) RetireVisibleSource();
-                    else LineLeft();
-                    sender.Clear();
+                    if (UsesLiveOwnership) RetireLiveOwner();
+                    else { LineLeft(); sender.Clear(); }
                     Write("kalktı: bölge boş okundu, ekran temizlendi");
                     break;
                 case StabilizerKind.Translate:
+                    if (UsesLiveOwnership)
+                    {
+                        after = AcceptLiveSource(action.Text!, box, restoring: false);
+                        break;
+                    }
                     // In the live OBS path, replace the old Arabic subtitle as soon as
                     // the English on-screen subtitle changes. Never let its 15-second
                     // display timer carry the previous line into the next dialogue.
@@ -416,6 +436,11 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                         RetireVisibleSource();
                     break;
                 case StabilizerKind.Restore:
+                    if (UsesLiveOwnership)
+                    {
+                        after = AcceptLiveSource(action.Text!, box, restoring: true);
+                        break;
+                    }
                     LineLeft();
                     after = Restore(action.Text!, box);
                     break;
@@ -665,6 +690,62 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// <summary>Ekrandaki satır kalktı (ya da yerine başkası geldi); çevirisi sürüyorsa ne zaman kalktığı not edilir.</summary>
     // Caller holds gate. A source retirement is independent of translation
     // completion, and no obsolete queued request may keep the engine occupied.
+    private void RetireLiveOwner()
+    {
+        var cleared = live.Retire(now());
+        pending.Clear("skipped: live source retired", Write);
+        if (inFlight is { } old)
+        {
+            old.Superseded = true;
+            inFlightCancel?.Cancel();
+            Write(old, "cancelled: live source retired");
+        }
+        if (cleared is not null)
+        {
+            sender.Clear();
+            LiveDisplayChanged?.Invoke(cleared);
+        }
+    }
+
+    private Action? AcceptLiveSource(string source, TextBox? box, bool restoring)
+    {
+        // The accepted source owns visibility before any garbage check,
+        // cache lookup, inference, or queue operation.
+        if (live.Current is not null) RetireLiveOwner();
+        var recalled = restoring ? live.RecallImmediatelyRetired(source) : null;
+        var speculativeRead = speculation is { } early && early.Matches(source, session) ? early.Read : (SubtitleReadInfo?)null;
+        var request = new SubtitleRequest(++lastRequested, source, box, session)
+        {
+            Read = speculativeRead ?? currentRead ?? new SubtitleReadInfo(now(), null, null),
+            QueuedAt = now()
+        };
+        live.Confirm(request);
+        Write(request, $"live source confirmed: session={session}; {SubtitleLog.Excerpt(source)}");
+        if (recalled is { } restored)
+        {
+            speculation?.Cancel();
+            // A dropout may restore the immediately preceding accepted result,
+            // but never an old request ID or a result from intervening dialogue.
+            Write(request, $"live source restored from #{restored.Request.Number}");
+            lastShown = request.Number;
+            Publish(request, restored.Translation, 15000, restored.Origin, null);
+            return null; // restoring is not new dialogue/history/context
+        }
+        if (IsGarbage?.Invoke(source) == true && PackLookup?.Invoke(source) is null)
+        {
+            speculation?.Cancel();
+            Write(request, "live source rejected: unreadable OCR");
+            return null;
+        }
+        lastSent = (source, ReadingScore(source), now());
+        if (PackLookup?.Invoke(source) is { } packed)
+        {
+            speculation?.Cancel();
+            return ShowPacked(request, packed);
+        }
+        return Schedule(request);
+    }
+
     private void RetireVisibleSource()
     {
         LineLeft();
@@ -702,6 +783,12 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         lineOnScreen = request.Number;
         lastSent = (source, ReadingScore(source), now());
         if (PackLookup?.Invoke(source) is { } packed) return ShowPacked(request, packed);
+        return Schedule(request);
+    }
+
+    private Action? Schedule(SubtitleRequest request)
+    {
+        var source = request.Source;
         var missed = PackMissed;
         if (inFlight is not { } current)
         {
@@ -714,7 +801,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         else
         {
             Write(request, $"{SubtitleLog.Excerpt(source)} → sırada (çeviri sürüyor: #{current.Number})");
-            pending.Enqueue(request, PreferCurrentSubtitle && current.LeftAt is not null, Write);
+            pending.Enqueue(request, UsesLiveOwnership || (PreferCurrentSubtitle && current.LeftAt is not null), Write);
             // Süren çeviri bu cümlenin yarım okumasınınsa (daktilo efekti) beklenmez: bırakılır, tamamı hemen çevrilir.
             // İptal en sonda: sıra iptalle aynı iş parçacığında ilerleyebilir, yeni satır o zaman sırada olmalı.
             if (!current.Superseded && current.Session == session && (TextMatch.IsGrowth(source, current.Source) ||
@@ -847,7 +934,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 // Reset or a newer OCR result may arrive between dequeue and
                 // the worker starting. Do not invoke the engine for that request.
                 obsolete = request.Session != session || request.Superseded ||
-                    (synchronizeWithVisibleText && PreferCurrentSubtitle && request.Number != lineOnScreen);
+                    ((UsesLiveOwnership || (synchronizeWithVisibleText && PreferCurrentSubtitle)) && !OwnsCurrent(request));
             }
             // Olay işleyicilerinden biri hata verse de sıra takılı kalmasın.
             try
@@ -866,8 +953,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             lock (gate)
             {
                 inFlightCancel = null;
-                var next = pending.TakeNext(session, lineOnScreen, now(),
-                    LateResultMs, synchronizeWithVisibleText && PreferCurrentSubtitle, SameLineRead, Write);
+                var next = pending.TakeNext(session, CurrentRequestNumber, now(),
+                    LateResultMs, UsesLiveOwnership || (synchronizeWithVisibleText && PreferCurrentSubtitle), SameLineRead, Write);
                 inFlight = next;
                 if (next is null) return;
                 request = next;
@@ -924,7 +1011,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 lock (gate)
                 {
                     if (request.Session != session || request.Superseded ||
-                        (synchronizeWithVisibleText && PreferCurrentSubtitle && request.Number != lineOnScreen)) return;
+                        ((UsesLiveOwnership || (synchronizeWithVisibleText && PreferCurrentSubtitle)) && !OwnsCurrent(request))) return;
                 }
             }
             if (prepared is { } ready)
@@ -944,12 +1031,13 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             lock (gate)
             {
                 // Yerine uzamış okuması gelen satırın bırakılan çevirisi hata sayılmaz.
-                if (request.Session != session || request.Superseded) return;
-                var retry = request.Number == lineOnScreen ? ", satır ekrandayken yeniden denenecek" : "";
+                if (request.Session != session || request.Superseded || token.IsCancellationRequested ||
+                    (UsesLiveOwnership && !live.Owns(request))) return;
+                var retry = OwnsCurrent(request) ? ", satır ekrandayken yeniden denenecek" : "";
                 Write(request, $"hata ({now() - started} ms): {(error as TranslatorException)?.Status.ToString() ?? error.GetType().Name}{retry}");
                 // Model eksikse ya da geçici bir hata olduysa satır ekranda kaldıkça (saniyede en çok bir kez) yeniden denenir.
                 LastError = (error as TranslatorException)?.Status;
-                if (request.Number == lineOnScreen) stabilizer.ForgetSent();
+                if (OwnsCurrent(request)) stabilizer.ForgetSent();
             }
             TranslationResult?.Invoke(LastError);
             return;
@@ -978,14 +1066,14 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             var shouldSend = stabilizer.ShouldSend(source, translated) ||
                              source.Split('\n').Any(row => SpeakerOf(row) is not null && MostlyLowercase(row));
             if (!shouldSend) Remember(request.Number, source, null);
-            if (request.Number <= lastShown || !shouldSend || request.Superseded)
+            if ((UsesLiveOwnership ? !live.CanPublish(request) : request.Number <= lastShown) || !shouldSend || request.Superseded)
             {
                 var reason = !shouldSend ? "zaten hedef dilde"
                     : request.Superseded ? "uzamış okuması geldi" : $"daha yeni satır gösterildi (#{lastShown})";
                 Write(request, $"{result}, atıldı: {reason}");
                 return;
             }
-            var onScreen = request.Number == lineOnScreen;
+            var onScreen = OwnsCurrent(request);
             // Stream sync is tied to what OCR confirms is on screen NOW, not to when
             // Gemini finishes. Otherwise a 1-2s late response covers the next line.
             if (synchronizeWithVisibleText && !onScreen)
@@ -1036,6 +1124,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         var metrics = LineMetrics.Measure(read.CapturedAt, read.OcrMs, translationTime, now(), read.Confidence, origin);
         LastMetrics = metrics;
         Write(request, Timing(metrics));
+        if (UsesLiveOwnership)
+            LiveDisplayChanged?.Invoke(live.Publish(request, translated, origin, durationMs));
         return metrics;
     }
 
@@ -1071,7 +1161,14 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             PackHits = 0;
             currentRead = null;
             frameReader.Reset();
-            if (stabilizer.Reset() == StabilizerAction.Clear) sender.Clear();
+            var reset = stabilizer.Reset();
+            if (UsesLiveOwnership)
+            {
+                var cleared = live.Reset(now());
+                sender.Clear();
+                LiveDisplayChanged?.Invoke(cleared);
+            }
+            else if (reset == StabilizerAction.Clear) sender.Clear();
         }
     }
 }
