@@ -430,7 +430,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         };
         liveTranslator.EnableDisplayedOnlyContext();
         var built = new SubtitlePipeline(reader, liveTranslator, server,
-            new ReadScheduler(maxReuse: 4, deepEvery: 2, maxReuseMs: 550), synchronizeWithVisibleText: true);
+            new ReadScheduler(maxReuse: 4, deepEvery: 2, maxReuseMs: 550,
+                maxEmptyReuseMs: NanoLocalEnabled ? 300 : int.MaxValue,
+                compareToLastRead: NanoLocalEnabled), synchronizeWithVisibleText: true);
         built.PairShown += liveTranslator.CommitAcceptedSubtitle;
         // Do NOT attach legacy community packs (they contain other languages).
         // No seeded phrases or hardcoded dialogue shortcuts run in the live path.

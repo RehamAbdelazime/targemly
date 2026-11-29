@@ -126,6 +126,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     private StabilizerNote? lastNote;
     /// <summary>Son gerçek okumanın süresi (ms); kare değişmediği için yeniden okunmayınca bu kullanılır.</summary>
     private int? lastReadMs;
+    private long lastReadCapturedAt;
     /// <summary>Son işlenen karenin okuma bilgisi; o karede doğrulanan satırın isteğine eklenir (ölçümler için).</summary>
     private ReadInfo? currentRead;
 
@@ -264,7 +265,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             }
         }
         // Yazı tanıma uzun sürebilir; çağıranı (arayüzü) bekletmemek için iş parçacığı havuzunda yapılır.
-        var (raw, ocrMs, signature, ocrFailed) = await Task.Run(() =>
+        var (raw, ocrMs, signature, ocrFailed, readCapturedAt) = await Task.Run(() =>
         {
             byte[]? signature = null;
             try
@@ -275,7 +276,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 lock (gate)
                 {
                     plan = schedule.Plan(signature);
-                    if (plan.Reuse) return (lastReading, lastReadMs, signature, false);
+                    if (plan.Reuse) return (lastReading, lastReadMs, signature, false, lastReadCapturedAt);
                 }
                 var area = RegionCropper.Crop(frame, region);
                 var readStarted = now();
@@ -286,8 +287,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                     schedule.Record(read.Text);
                     lastReading = read;
                     lastReadMs = readMs;
+                    lastReadCapturedAt = captured;
                 }
-                return (read, (int?)readMs, signature, false);
+                return (read, (int?)readMs, signature, false, captured);
             }
             catch (Exception error)
             {
@@ -296,7 +298,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 lock (gate) schedule.Reset();
                 var cause = error is AggregateException aggregate ? aggregate.Flatten().InnerExceptions.FirstOrDefault() ?? error : error.GetBaseException();
                 Write($"OCR frame error: {error.GetType().Name}; cause={cause.GetType().Name}; HRESULT=0x{cause.HResult:X8}; {SubtitleLog.Excerpt(cause.Message, 180)} (previous subtitle retained, next OCR forced)");
-                return (Reading.Empty, (int?)null, signature, true);
+                return (Reading.Empty, (int?)null, signature, true, captured);
             }
         });
         lock (gate)
@@ -338,7 +340,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 sawText = true;
                 Write($"ilk yazı: oturum başından {now() - sessionStart} ms sonra {SubtitleLog.Excerpt(reading.Text)}");
             }
-            currentRead = new ReadInfo(captured, ocrMs, reading.Confidence);
+            // A reused OCR result belongs to the original capture, not the latest polling frame.
+            // This includes reuse/stabilizer wait in the capture-to-send metric.
+            currentRead = new ReadInfo(readCapturedAt, ocrMs, reading.Confidence);
             // Bölge izi ve satırın yeri: okuma boş dönse de satırın yeri değişmediyse satır silinmez (parlak zemin).
             var action = stabilizer.Feed(reading.Text, signature, reading.Box);
             // Ekranda duran kötü yeniden okuma her karede not edilir; günlüğe bir kez yazılır.
@@ -1045,6 +1049,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             pairs.Clear();
             lastReading = Reading.Empty;
             lastReadMs = null;
+            lastReadCapturedAt = 0;
             currentRead = null;
             schedule.Reset();
             if (stabilizer.Reset() == StabilizerAction.Clear) sender.Clear();

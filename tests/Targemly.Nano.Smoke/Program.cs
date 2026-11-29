@@ -19,4 +19,24 @@ foreach (var bad in new[] {
     try { NanoPrompt.ReadAnswer(bad); } catch (TranslatorException) { rejected = true; }
     Check(rejected, "Invalid result rejected");
 }
-Console.WriteLine("Nano prompt/response smoke checks passed.");
+// Cumulative changes must trigger OCR even when individual frame changes are small.
+long now = 0;
+var scheduler = new ReadScheduler(maxReuse: 4, maxReuseMs: 550, clock: () => now,
+    maxEmptyReuseMs: 300, compareToLastRead: true);
+Check(!scheduler.Plan([0]).Reuse, "Initial OCR");
+scheduler.Record("");
+now = 50;
+Check(scheduler.Plan([10]).Reuse, "Small frame change reused");
+now = 100;
+Check(!scheduler.Plan([20]).Reuse, "Cumulative visual change triggers OCR");
+scheduler.Record("");
+now = 399;
+Check(scheduler.Plan([20]).Reuse, "Unchanged blank within budget");
+now = 400;
+Check(!scheduler.Plan([20]).Reuse, "Blank OCR refresh deadline");
+scheduler.Record("Hello.");
+now = 700;
+Check(scheduler.Plan([20]).Reuse, "Stable recognized text keeps longer reuse budget");
+now = 950;
+Check(!scheduler.Plan([20]).Reuse, "Recognized text refresh deadline");
+Console.WriteLine("Nano prompt/response and OCR scheduler smoke checks passed.");
