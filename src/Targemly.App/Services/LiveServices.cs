@@ -85,10 +85,20 @@ public sealed class LiveServices : IAppServices
     public ITextReader? MakeSubtitleReader(string language)
     {
         var fast = WindowsOcrReader.Create(language);
-        if (fast is null || PpOcrShared(language) is not { } strong) return fast;
+        if (fast is null) return null;
+        // Color recovery only on the English game subtitle reader, not the
+        // general locator/manual-screen OCR path.
+        fast.RecoverColoredSubtitles = language.StartsWith("en", StringComparison.OrdinalIgnoreCase);
+        if (PpOcrShared(language) is not { } strong)
+        {
+            SubtitleLog.Write("subtitle OCR: Windows only; PP-OCR unavailable");
+            return fast;
+        }
+        SubtitleLog.Write("subtitle OCR: Windows + PP-OCR");
         return new HybridReader(fast, strong)
         {
-            LooksMisread = text => SubtitlePipeline.ExtraMisreadCheck?.Invoke(text) ?? false,
+            LooksMisread = text => LiveDialogueQuality.IsSeverelyCorrupt(text, SubtitlePipeline.ExtraWordCheck) ||
+                (SubtitlePipeline.ExtraMisreadCheck?.Invoke(text) ?? false),
             Score = text => (SubtitlePipeline.ExtraReadingScore ?? OcrNoise.Score)(text),
             Repair = text => OcrConfusions.Repair(text, SubtitlePipeline.ExtraWordCheck),
             Log = SubtitleLog.Write,

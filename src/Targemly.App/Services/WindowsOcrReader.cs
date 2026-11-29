@@ -15,6 +15,7 @@ namespace Targemly.App.Services;
 public sealed class WindowsOcrReader : ITextReader
 {
     private readonly OcrEngine engine;
+    public bool RecoverColoredSubtitles { get; set; }
 
     private WindowsOcrReader(OcrEngine engine) => this.engine = engine;
 
@@ -46,9 +47,20 @@ public sealed class WindowsOcrReader : ITextReader
         var raw = RecognizeOnce(image);
         var whiteText = RecognizeOnce(TextImage.WhiteTextOnly(image));
         // Renkli konuşmacı adı beyaz okumada düşer; seçilen okuma adsızsa ad öteki okumadan alınır.
-        return OcrNoise.Score(whiteText.Text) > OcrNoise.Score(raw.Text)
+        var score = RecoverColoredSubtitles ? SubtitlePipeline.ExtraReadingScore ?? OcrNoise.Score : OcrNoise.Score;
+        var best = score(whiteText.Text) > score(raw.Text)
             ? SpeakerMerge.WithSpeakerFrom(whiteText, raw)
             : SpeakerMerge.WithSpeakerFrom(raw, whiteText);
+        if (!RecoverColoredSubtitles || TextImage.PinkTextOnly(image) is not { } pink) return best;
+        var colored = RecognizeOnce(pink);
+        var wordCheck = SubtitlePipeline.ExtraWordCheck;
+        if (colored.Text.Length == 0 || LiveDialogueQuality.IsSeverelyCorrupt(colored.Text, wordCheck)) return best;
+        // Prefer a readable color-isolated result over damaged raw/white OCR.
+        // Otherwise use the same existing dictionary-weighted ranking.
+        if (best.Text.Length == 0 || LiveDialogueQuality.IsSeverelyCorrupt(best.Text, wordCheck) ||
+            score(colored.Text) > score(best.Text))
+            return colored;
+        return best;
     }
 
     private Reading RecognizeOnce(Frame image)

@@ -10,6 +10,29 @@ namespace Targemly.Core;
 /// </summary>
 public static class LiveDialogueQuality
 {
+    /// <summary>Reject fragmented glyph sequences, not legitimate unknown
+    /// names or single-word interjections. Do not let punctuation alone certify
+    /// an unreadable input as a sentence.</summary>
+    public static bool IsSeverelyCorrupt(string text, Func<string, bool>? isWord = null)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(token => token.Trim('.', ',', '!', '?', '…', ':', ';', '"', '\'', '“', '”', '‘', '’', '(', ')', '[', ']'))
+            .Where(token => token.Length > 0).ToArray();
+        if (words.Length == 0) return true;
+        int letterWords = words.Count(word => word.Any(char.IsLetter));
+        int fragments = words.Count(word => word.Length == 1 && char.IsLetter(word[0]) &&
+            !word.Equals("I", StringComparison.OrdinalIgnoreCase) && !word.Equals("a", StringComparison.OrdinalIgnoreCase));
+        if (fragments >= 2 && fragments * 2 >= letterWords) return true;
+        if (words.Length >= 2 && letterWords == 0) return true;
+        if (words.Length >= 3 && words[0].All(char.IsDigit) && fragments > 0 &&
+            !words.Any(word => word.Count(char.IsLetter) >= 3 && (isWord?.Invoke(word) ?? word.All(char.IsLetter)))) return true;
+        if (words.Length == 1 && isWord is not null && words[0].Length >= 3 &&
+            !words[0].All(char.IsUpper) && !isWord(words[0]) &&
+            !SubtitleStabilizer.IsKnownShortSpeech(text)) return true;
+        return OcrNoise.LooksGarbled(text) && !IsRecoverable(text, isWord, allowUnpunctuated: true);
+    }
+
     public static bool IsRecoverable(string text, Func<string, bool>? isWord, bool allowUnpunctuated = false)
     {
         if (isWord is null || string.IsNullOrWhiteSpace(text)) return false;

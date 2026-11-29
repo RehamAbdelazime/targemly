@@ -555,7 +555,8 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         // A sentence can remain on screen for seconds even when spellcheck marks
         // one or two OCR words as invalid. Drop obvious UI noise, but do not
         // silently lose a readable dialogue line just because of an OCR typo.
-        built.IsGarbage = source => !LiveDialogueQuality.IsRecoverable(source, SubtitlePipeline.ExtraWordCheck, allowUnpunctuated: !useLegacyRepeatFilter) &&
+        built.IsGarbage = source => (!useLegacyRepeatFilter && LiveDialogueQuality.IsSeverelyCorrupt(source, SubtitlePipeline.ExtraWordCheck)) ||
+            !LiveDialogueQuality.IsRecoverable(source, SubtitlePipeline.ExtraWordCheck, allowUnpunctuated: !useLegacyRepeatFilter) &&
             ((SubtitlePipeline.ExtraGarbageCheck?.Invoke(source) ?? false) ||
              (Misspelling.IsOrphanFragment(source, built.LastPair?.Source) &&
               source.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length <= 3));

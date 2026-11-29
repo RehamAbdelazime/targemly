@@ -850,6 +850,24 @@ Check(nearStable.Feed("It's the remote to my dad's T").Kind == StabilizerKind.No
 Check(LiveDialogueQuality.IsRecoverable("We should keep a look-out", word => word is "We" or "should" or "keep" or "a", allowUnpunctuated: true), "Readable unpunctuated dialogue can survive spellcheck");
 Check(!LiveDialogueQuality.IsRecoverable("We should keep a look-out", word => word is "We" or "should" or "keep" or "a"), "Legacy punctuation gate preserved");
 
+// Production recording regressions: fragmented glyphs and clipped interiors.
+Check(LiveDialogueQuality.IsSeverelyCorrupt("C an h e [D?"), "Fragmented pink OCR rejected");
+Check(LiveDialogueQuality.IsSeverelyCorrupt("62 d r-ne.", word => false), "Fragmented OCR noise rejected");
+Check(LiveDialogueQuality.IsSeverelyCorrupt("Exir", word => word == "Exit"), "Unknown isolated OCR token rejected");
+Check(!LiveDialogueQuality.IsSeverelyCorrupt("Can I help?", word => true), "Valid short dialogue accepted");
+Check(!LiveDialogueQuality.IsSeverelyCorrupt("No.", word => false), "Short spoken reply accepted");
+long clippedClock = 0;
+var clippedStable = new SubtitleStabilizer(clock: () => clippedClock) { AdaptiveProgressiveText = true };
+Check(clippedStable.Feed("Plus he knew how to make it look cool. Like you, with your hat.").Kind == StabilizerKind.Translate, "Full caption accepted");
+clippedClock += 100;
+Check(clippedStable.Feed("knew how to make it look cool. Like you, with your").Kind == StabilizerKind.None, "Interior clipping ignored");
+clippedClock += SubtitleStabilizer.UnfinishedQuietMs;
+Check(clippedStable.Feed("knew how to make it look cool. Like you, with your").Kind == StabilizerKind.None && !clippedStable.HasPendingCandidate, "Repeated clipped interior does not replace full caption");
+var pinkFixture = new Frame(new byte[] { 214, 181, 218, 255, 240, 240, 240, 255, 80, 110, 100, 255 }, 3, 1, 12);
+var pinkMask = TextImage.PinkTextOnly(pinkFixture);
+Check(pinkMask is not null && pinkMask.Pixels[0] == 0 && pinkMask.Pixels[4] == 255 && pinkMask.Pixels[8] == 255, "Pink ink isolated without neutral/green pixels");
+Check(TextImage.PinkTextOnly(new Frame(new byte[] { 240, 240, 240, 255 }, 1, 1, 4)) is null, "No pink ink in neutral image");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

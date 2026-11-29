@@ -88,7 +88,7 @@ public sealed partial class HybridReader(ITextReader fast, ITextReader strong, F
         // Yazı uzuyorsa (kelime kelime beliren altyazı) eski karar kullanılmaz; yoksa sonu kaybolurdu.
         if (remembered is { } memo && now() - memo.At < RememberMs &&
             (RequireFreshEvidence
-                ? memo.Quick == text && memo.Result is null
+                ? memo.Quick == text && memo.Result is null && !Misread(text)
                 : SameText(memo.Quick, text) && Letters(text) * 10 <= Letters(memo.Quick) * 11))
             return memo.Result ?? (Misread(text) ? Tidy(quick) : quick);
         if (!Misread(text))
@@ -174,6 +174,7 @@ public sealed partial class HybridReader(ITextReader fast, ITextReader strong, F
     /// </summary>
     private bool LooksLikeText(string text)
     {
+        if (RequireFreshEvidence && SubtitleStabilizer.IsKnownShortSpeech(text)) return true;
         text = text.Trim();
         var letters = text.Where(char.IsLetter).ToList();
         if (letters.Count < 8 || letters.Any(letter => letter > 'ɏ')) return false;

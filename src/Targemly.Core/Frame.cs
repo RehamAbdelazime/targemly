@@ -102,6 +102,30 @@ public sealed class Frame(byte[] pixels, int width, int height, int stride)
 /// <summary>Yazı tanıma öncesi görüntü hazırlığı.</summary>
 public static class TextImage
 {
+    /// <summary>Isolate pale magenta/pink lettering from the game image.
+    /// White text and neutral/green backgrounds are excluded. Returns null
+    /// when there is no candidate ink. Geometry remains unchanged.</summary>
+    public static Frame? PinkTextOnly(Frame image)
+    {
+        var result = Frame.Blank(image.Width, image.Height);
+        var hasInk = false;
+        for (var y = 0; y < image.Height; y++)
+            for (var x = 0; x < image.Width; x++)
+            {
+                int i = y * image.Stride + x * 4;
+                int b = image.Pixels[i], g = image.Pixels[i + 1], r = image.Pixels[i + 2];
+                // Pale pink has red and blue both above green, including
+                // compressed/antialiased glyph edges. No timing setting.
+                bool ink = r > 130 && b > 120 && r - g >= 8 && b - g >= 8;
+                hasInk |= ink;
+                byte value = ink ? (byte)0 : (byte)255;
+                int o = y * result.Stride + x * 4;
+                result.Pixels[o] = result.Pixels[o + 1] = result.Pixels[o + 2] = value;
+                result.Pixels[o + 3] = 255;
+            }
+        return hasInk ? result : null;
+    }
+
     /// <summary>
     /// Oyun altyazıları çoğunlukla koyu kenarlı ya da gölgeli beyaz yazıdır. Parlak zeminde (kum, gökyüzü) Windows'un
     /// yazı tanıması harfleri zeminden ayıramıyor ve "CESAREiVJütt'h" gibi okuyordu. Burada yakınında koyu piksel olan

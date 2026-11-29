@@ -111,6 +111,9 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         "mm-hmm", "mhm", "uh-huh", "huh", "yeah", "nah", "yep", "nope", "okay", "ok", "yes", "no",
         "shit", "fuck", "hey", "wait", "go", "stop", "right", "sure", "alright", "hello", "thanks",
     };
+    public static bool IsKnownShortSpeech(string raw) =>
+        CommonShortSpeech.Contains(raw.Trim().TrimEnd('.', '!', '?', '…', '"', '\'', '”', '’'));
+
     private static bool IsShortSpeech(string raw)
     {
         var trimmed = raw.Trim();
@@ -246,15 +249,20 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
             {
                 pendingEvidence = cleanConflict;
                 // An unresolved conflicting read is not a new visibility baseline.
-                if (!cleanConflict) Remember(signature, box);
+                if (!cleanConflict && (!AdaptiveProgressiveText || text == TextMatch.Normalize(sentRaw))) Remember(signature, box);
                 return StabilizerAction.None;
             }
         }
-        // Do not replace a longer visible caption with its clipped prefix.
-        if (AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(sentRaw, rawText) &&
-            TextMatch.IsSimilar(text, TextMatch.Normalize(sentRaw), 0.65))
+        // A clipped, non-terminal substring of the visible caption is not
+        // new dialogue (recording: "knew how ... with your" loses both ends).
+        var sentFlat = AdaptiveProgressiveText ? TextMatch.Normalize(sentRaw) : "";
+        bool clippedInterior = AdaptiveProgressiveText && !EndsSentence(rawText) &&
+            text.Length < sentFlat.Length && (" " + sentFlat + " ").Contains(" " + text + " ", StringComparison.Ordinal);
+        if (clippedInterior || (AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(sentRaw, rawText) &&
+            TextMatch.IsSimilar(text, sentFlat, 0.65)))
         {
-            Remember(signature, box);
+            // Do not update the visual baseline with a cropped reread.
+            pendingEvidence = false;
             return StabilizerAction.None;
         }
         if (!ready)
