@@ -20,7 +20,6 @@ public sealed class LiveZoneCoordinator : IDisposable
         public long LastSampleAt;
         public long LastScheduledAt;
         public Frame? Pending;
-        public int Revision;
         public bool WorkerRunning;
         public bool Visible;
         public int EmptyReads;
@@ -83,7 +82,6 @@ public sealed class LiveZoneCoordinator : IDisposable
                 if (elapsed < minGap || (!changed && !confirmingEmpty && elapsed < 3500)) continue;
                 state.LastScheduledAt = now;
                 state.Pending = frame;
-                state.Revision++;
                 if (state.WorkerRunning) continue;
                 state.WorkerRunning = true;
                 _ = Task.Run(() => PumpAsync(state));
@@ -100,7 +98,6 @@ public sealed class LiveZoneCoordinator : IDisposable
             var state = zones.FirstOrDefault(item => item.Config.Slot == slot);
             if (state is null || !state.Config.Enabled) return;
             state.Pending = frame;
-            state.Revision++;
             state.LastScheduledAt = Environment.TickCount64;
             if (state.WorkerRunning) return;
             state.WorkerRunning = true;
@@ -151,26 +148,34 @@ public sealed class LiveZoneCoordinator : IDisposable
                 if (IsStopped()) return;
                 if (source.Length < 2)
                 {
-                    bool clear;
                     lock (gate)
                     {
+                        if (disposed) return;
                         state.EmptyReads++;
-                        clear = state.Visible && state.EmptyReads >= 2;
-                        if (clear) { state.Visible = false; state.LastSource = ""; state.LastTranslation = ""; }
+                        if (state.Visible && state.EmptyReads >= 2)
+                        {
+                            state.Visible = false;
+                            state.LastSource = "";
+                            state.LastTranslation = "";
+                            server.ClearZone(config.Slot);
+                        }
                     }
-                    if (clear && !stop.IsCancellationRequested) server.ClearZone(config.Slot);
                     onStatus?.Invoke(config.Slot, "No readable text in this zone");
                     continue;
                 }
-                lock (gate) state.EmptyReads = 0;
-                if (string.Equals(source, state.LastSource, StringComparison.Ordinal))
+                lock (gate)
                 {
-                    // Keep a static mission visible without spending more Gemini quota.
-                    if (config.Kind == LiveZoneKind.Mission && state.Visible &&
-                        !string.IsNullOrEmpty(state.LastTranslation))
-                        server.SendZone(config.Slot, state.LastTranslation, 18000,
-                            state.LastBox, config.Kind.ToString());
-                    continue;
+                    if (disposed) return;
+                    state.EmptyReads = 0;
+                    if (string.Equals(source, state.LastSource, StringComparison.Ordinal))
+                    {
+                        // Keep a static mission visible without spending more Gemini quota.
+                        if (config.Kind == LiveZoneKind.Mission && state.Visible &&
+                            !string.IsNullOrEmpty(state.LastTranslation))
+                            server.SendZone(config.Slot, state.LastTranslation, 18000,
+                                state.LastBox, config.Kind.ToString());
+                        continue;
+                    }
                 }
 
                 await translationGate.WaitAsync(stop.Token).ConfigureAwait(false);
@@ -204,12 +209,12 @@ public sealed class LiveZoneCoordinator : IDisposable
                     state.LastTranslation = translated;
                     state.LastBox = targetBox;
                     state.Visible = true;
+                    // Publish under the same lock as disposal: a stopped coordinator
+                    // must not restore a zone after ClearZones.
+                    server.SendZone(config.Slot, translated,
+                        config.Kind == LiveZoneKind.Mission ? 18000 : 8500,
+                        targetBox, config.Kind.ToString());
                 }
-                // Valid translated text is displayed only in this zone; it cannot
-                // overwrite the existing dialogue subtitle (slot 1).
-                server.SendZone(config.Slot, translated,
-                    config.Kind == LiveZoneKind.Mission ? 18000 : 8500,
-                    targetBox, config.Kind.ToString());
                 onTranslated?.Invoke(config.Slot, source, translated);
             }
         }
@@ -244,10 +249,11 @@ public sealed class LiveZoneCoordinator : IDisposable
         {
             if (disposed) return;
             disposed = true;
-            stop.Cancel();
             foreach (var zone in zones) zone.Pending = null;
+            server.ClearZones();
         }
-        // Do not dispose gates while canceled workers may still be unwinding.
-        server.ClearZones();
+        // Cancellation callbacks may execute synchronously. Run them outside the
+        // state lock; don't dispose gates while canceled workers are unwinding.
+        stop.Cancel();
     }
 }

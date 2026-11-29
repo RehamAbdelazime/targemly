@@ -107,7 +107,7 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
     private TcpListener? listener;
     private Timer? pingTimer;
     private SubtitleStyle? lastStyle;
-    private readonly Dictionary<int, (long ExpiresAt, string Event)> activeZoneEvents = [];
+    private readonly Dictionary<int, (long ExpiresAt, SortedDictionary<string, object> Payload)> activeZoneEvents = [];
     /// <summary>GET ile verilen dosyalar: dublaj sesleri ve seslendirme modelinin ses örnekleri.</summary>
 
     /// <summary>Number of OBS/browser overlay connections changed.</summary>
@@ -241,17 +241,18 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
     {
         if (slot is < 2 or > 4) return;
         text = PublicStreamTextGuard.Sanitize(text);
-        var eventFrame = Frame("zone", new SortedDictionary<string, object>
+        int duration = Math.Clamp(durationMs, 1200, 30000);
+        var payload = new SortedDictionary<string, object>
         {
             ["slot"] = slot,
             ["text"] = text,
-            ["duration"] = Math.Clamp(durationMs, 1200, 30000),
+            ["duration"] = duration,
             ["box"] = BoxJson(box),
             ["kind"] = kind,
-        });
+        };
         lock (gate) activeZoneEvents[slot] =
-            (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + Math.Clamp(durationMs, 1200, 30000), eventFrame);
-        Broadcast(eventFrame, subtitle: true);
+            (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + duration, payload);
+        Broadcast(Frame("zone", payload), subtitle: true);
     }
 
     public void ClearZone(int slot)
@@ -399,7 +400,14 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             if (lastStyle is { } style) head.Append(StyleFrame(style));
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (var entry in activeZoneEvents.OrderBy(item => item.Key))
-                if (entry.Value.ExpiresAt > now) head.Append(entry.Value.Event);
+                if (entry.Value.ExpiresAt > now)
+                {
+                    var zonePayload = new SortedDictionary<string, object>(entry.Value.Payload)
+                    {
+                        ["duration"] = (int)Math.Max(100, entry.Value.ExpiresAt - now),
+                    };
+                    head.Append(Frame("zone", zonePayload));
+                }
             if (activeSubtitle is { } live && live.ExpiresAt > now)
             {
                 var payload = new SortedDictionary<string, object>(live.Payload)

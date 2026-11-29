@@ -126,4 +126,50 @@ for (int pass = 0; pass < 12; pass++)
 }
 Check(ReadingFallback.FirstLines(Frame.Blank(0, 0), _ => throw new Exception("Empty frame OCR")).Lines.Count == 0,
     "Empty frames do not invoke OCR");
-Console.WriteLine("Nano, OCR scheduler, stabilization and pixel equivalence smoke checks passed.");
+// Reset must forget previously displayed metadata and reject a late completion.
+var fakeReader = new AuditReader { Text = "Hello there." };
+var fakeSender = new AuditSender();
+var fakeTranslator = new AuditTranslator();
+var pipeline = new SubtitlePipeline(fakeReader, fakeTranslator, fakeSender,
+    synchronizeWithVisibleText: true) { PreferCurrentSubtitle = true };
+var tinyFrame = Frame.Blank(64, 48);
+var fullRegion = new CropRegion(0, 1, 0, 1);
+await pipeline.ProcessAsync(tinyFrame, fullRegion);
+await fakeTranslator.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+pipeline.Reset();
+fakeTranslator.Result.SetResult("أهلا بيك.");
+await pipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(fakeSender.Sent == 0 && pipeline.LastPair is null && pipeline.LastMetrics is null,
+    "Reset discards late result");
+await pipeline.ProcessAsync(tinyFrame, fullRegion);
+await pipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(fakeSender.Sent == 1 && pipeline.LastPair is not null, "New session translates same text");
+pipeline.Reset();
+Check(pipeline.LastPair is null && pipeline.LastMetrics is null && pipeline.LastBox is null,
+    "Reset clears displayed metadata");
+Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence and pipeline smoke checks passed.");
+
+sealed class AuditReader : ITextReader
+{
+    public string Text { get; set; } = "";
+    public string Read(Frame image) => Text;
+}
+
+sealed class AuditSender : ISubtitleSender
+{
+    public int Sent { get; private set; }
+    public void SendSubtitle(string text, int durationMs = 15000, TextBox? box = null, bool paragraphs = false, bool replaces = false) => Sent++;
+    public void Clear() { }
+}
+
+sealed class AuditTranslator : ITextTranslator
+{
+    public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<string> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public Task<string> TranslateAsync(string text, CancellationToken cancellationToken = default)
+    {
+        Started.TrySetResult(true);
+        // Deliberately ignores cancellation to simulate a slow native/cloud backend.
+        return Result.Task;
+    }
+}

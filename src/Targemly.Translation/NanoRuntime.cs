@@ -60,13 +60,23 @@ public sealed class NanoRuntime : IDisposable
                 "-np", "1", "-t", "2", "-tb", "2", "-b", "128", "-ub", "64", "--cache-ram", "0",
                 "--no-context-shift", "--jinja", "--reasoning-effort", "low", "--log-verbosity", "2" })
                 start.ArgumentList.Add(arg);
-            process = new Process { StartInfo = start };
-            // Drain both streams, but don't retain subtitle text or the auth token in logs.
-            process.OutputDataReceived += (_, _) => { };
-            process.ErrorDataReceived += (_, _) => { };
-            if (!process.Start()) throw new InvalidOperationException("Native server did not start.");
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
+            var owned = new Process { StartInfo = start };
+            try
+            {
+                // Drain both streams, but don't retain subtitle text or the auth token in logs.
+                owned.OutputDataReceived += (_, _) => { };
+                owned.ErrorDataReceived += (_, _) => { };
+                if (!owned.Start()) throw new InvalidOperationException("Native server did not start.");
+                owned.BeginOutputReadLine();
+                owned.BeginErrorReadLine();
+                // Publish only a successfully launched process.
+                process = owned;
+            }
+            catch
+            {
+                StopProcess(owned);
+                throw;
+            }
         }
     }
 
@@ -97,7 +107,10 @@ public sealed class NanoRuntime : IDisposable
         {
             await serial.WaitAsync(ct).ConfigureAwait(false);
             entered = true;
+            ct.ThrowIfCancellationRequested();
             Launch();
+            RequireRunning();
+            if (ready) return; // Already verified this process and its exact template.
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
@@ -186,13 +199,24 @@ public sealed class NanoRuntime : IDisposable
             disposed = true;
             lifetime.Cancel();
             http.Dispose();
-            if (process is { } owned)
+            if (process is { } owned) StopProcess(owned);
+            process = null;
+            ready = false;
+        }
+    }
+
+    private static void StopProcess(Process owned)
+    {
+        try
+        {
+            if (!owned.HasExited)
             {
-                try { if (!owned.HasExited) { owned.Kill(entireProcessTree: true); owned.WaitForExit(3000); } }
-                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
-                { SubtitleLog.Write("Nano process stop failed: " + e.GetType().Name); }
-                finally { owned.Dispose(); }
+                owned.Kill(entireProcessTree: true);
+                if (!owned.WaitForExit(3000)) SubtitleLog.Write("Nano process stop timed out");
             }
         }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        { SubtitleLog.Write("Nano process stop failed: " + e.GetType().Name); }
+        finally { owned.Dispose(); }
     }
 }

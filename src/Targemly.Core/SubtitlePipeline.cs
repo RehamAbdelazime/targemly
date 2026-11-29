@@ -724,7 +724,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         {
             Write(request, $"{SubtitleLog.Excerpt(source)} → çeviriye");
             inFlight = request;
-            pump = Pump(request);
+            // Never execute translator code or its synchronous completion callbacks
+            // on the OCR thread while the pipeline's state lock is held.
+            pump = Task.Run(() => Pump(request));
         }
         else
         {
@@ -881,10 +883,24 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         var request = first;
         while (true)
         {
-            var cancel = new CancellationTokenSource();
-            lock (gate) inFlightCancel = cancel;
+            using var cancel = new CancellationTokenSource();
+            bool obsolete;
+            lock (gate)
+            {
+                inFlightCancel = cancel;
+                // Reset or a newer OCR result may arrive between dequeue and
+                // the worker starting. Do not invoke the engine for that request.
+                obsolete = request.Session != session || request.Superseded ||
+                    (synchronizeWithVisibleText && PreferCurrentSubtitle && request.Number != lineOnScreen);
+            }
             // Olay işleyicilerinden biri hata verse de sıra takılı kalmasın.
-            try { await Translate(request, cancel.Token); }
+            try
+            {
+                if (!obsolete && !cancel.IsCancellationRequested)
+                    await Translate(request, cancel.Token).ConfigureAwait(false);
+                else
+                    Write(request, "skipped before inference: obsolete request");
+            }
             catch (Exception error)
             {
                 // The queue must advance, but a swallowed translator failure is
@@ -894,7 +910,6 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             lock (gate)
             {
                 inFlightCancel = null;
-                cancel.Dispose();
                 // Ekrandan çoktan kalkmış satır çevrilmez; çevirisi zaten gösterilmeyecekti.
                 var time = now();
                 foreach (var old in waiting)
@@ -953,7 +968,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         string translated;
         try
         {
-            translated = PublicStreamTextGuard.Sanitize(await translator.TranslateAsync(source, token));
+            token.ThrowIfCancellationRequested();
+            translated = PublicStreamTextGuard.Sanitize(await translator.TranslateAsync(source, token).ConfigureAwait(false));
         }
         catch (Exception error)
         {
@@ -975,9 +991,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         var result = $"{probe.Outcome()} {now() - started} ms";
         lock (gate)
         {
-            if (request.Session != session)
+            if (request.Session != session || request.Superseded || token.IsCancellationRequested)
             {
-                Write(request, $"{result}, atıldı: oturum bitti");
+                Write(request, $"{result}, discarded: obsolete translation");
                 return;
             }
             LastError = null;
@@ -1063,9 +1079,18 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             lineOnScreen = null;
             waiting.Clear();
             held = null;
+            heldReadings.Clear();
             lastSent = null;
+            lastPrefetched = "";
             inFlightCancel?.Cancel();
             pairs.Clear();
+            shownAt.Clear();
+            LastPair = null;
+            LastBox = null;
+            LastMetrics = null;
+            LastError = null;
+            LastOrigin = null;
+            PackHits = 0;
             lastReading = Reading.Empty;
             lastReadMs = null;
             lastReadCapturedAt = 0;
