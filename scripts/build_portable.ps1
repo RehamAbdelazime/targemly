@@ -70,8 +70,61 @@ try {
     Copy-Item -Path (Join-Path $publish '*') -Destination $portable -Recurse -Force
     # Data belongs to the person using the app. Never bundle settings, keys, caches or seed phrase packs.
     $private = @(Get-ChildItem -LiteralPath $portable -File -Recurse | Where-Object {
-        $_.Name -in @('secure.dat', 'settings.json', 'history.json', 'selected-game.txt') -or
-        ($_.Extension -in @('.db', '.sqlite', '.sqlite3'))
+        $_.Name -in @('secure.dat', 'settings.json', 'history.json', 'selected-game.txt', 'altyazi.log', 'hata.log') -or
+        $_.Name -match '^(secure\.dat|history\.json|settings\.json)\.' -or
+        $_.Name -match '\.(db|sqlite|sqlite3)(-wal|-shm|-journal)?
+    })
+    if ($private.Count -gt 0) { throw 'Private user data detected in publish output; refusing to distribute it.' }
+    Set-Content -LiteralPath (Join-Path $portable 'portable.flag') -Value 'Portable mode enabled' -Encoding Ascii
+    New-Item -ItemType Directory -Path (Join-Path $portable 'data') -Force | Out-Null
+    # No obsolete EXE/DLL copied: dotnet publish -p:PublishSingleFile bundles managed and native libraries.
+    # Prompts and model files are intentionally external.
+    Copy-Item -LiteralPath (Join-Path $root 'scripts\Update-Existing-Targemly.ps1') -Destination (Join-Path $portable 'Update-Existing-Targemly.ps1')
+    Copy-Item -LiteralPath (Join-Path $root 'scripts\Update-Existing-Targemly.cmd') -Destination (Join-Path $portable 'Update-Existing-Targemly.cmd')
+    Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $portable 'README.md')
+    Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $portable 'LICENSE')
+    Copy-Item -LiteralPath (Join-Path $root 'NOTICE') -Destination (Join-Path $portable 'NOTICE')
+    # Bundle existing local assets on developer builds. CI has no local weights.
+    $nanoExe = Join-Path $NanoRuntime 'llama-server.exe'
+    if ((Test-Path -LiteralPath $NanoModel -PathType Leaf) -and (Test-Path -LiteralPath $nanoExe -PathType Leaf)) {
+        Write-Host 'Bundling Nano Local V1 Epoch 2 from existing files...'
+        $expectedNanoHash = 'E12058621C3BF274A6EB7C9A67B9CAE8A7F33C9C1122BE3ED9FC6FA6EB2334A0'
+        if ((Get-FileHash -LiteralPath $NanoModel -Algorithm SHA256).Hash -ne $expectedNanoHash) { throw 'Nano model SHA256 does not match the verified baseline.' }
+        $nanoDir = Join-Path $portable 'nano'
+        New-Item -ItemType Directory -Path $nanoDir | Out-Null
+        Copy-Item -LiteralPath $NanoRuntime -Destination (Join-Path $nanoDir 'runtime') -Recurse
+        Copy-Item -LiteralPath $NanoModel -Destination (Join-Path $nanoDir 'model.gguf')
+        if ((Get-FileHash -LiteralPath (Join-Path $nanoDir 'model.gguf') -Algorithm SHA256).Hash -ne $expectedNanoHash) { throw 'Nano model copy failed checksum.' }
+        Set-Content -LiteralPath (Join-Path $nanoDir 'device.txt') -Value 'Vulkan0' -Encoding ascii
+        Write-Host 'Nano Local installed in portable build.' -ForegroundColor Green
+    } elseif ($RequireNano) {
+        throw "Nano assets missing. Model: $NanoModel ; Runtime: $nanoExe"
+    } else {
+        Write-Warning 'Nano assets not found at default paths. Use Translation > Install from existing files in the app. No cloud fallback.'
+    }
+    # Refuse accidental old-product binaries or debug symbols in a release.
+    if (Test-Path (Join-Path $portable 'GameTranslatorArabicLite.exe')) { throw 'Old product binary found in Targemly release.' }
+    Compress-Archive -LiteralPath $portable -DestinationPath $zip -CompressionLevel Optimal -Force
+    if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'Portable ZIP was not created.' }
+    Write-Host ''
+    Write-Host 'SUCCESS: Portable app is ready.' -ForegroundColor Green
+    Write-Host "Portable folder: $portable"
+    Write-Host "Portable ZIP:    $zip"
+    Write-Host 'Unzip the archive, then run Targemly.exe. Nano Local is selected by default.'
+    Write-Host 'NOTE: This script builds the app. Unit tests and real OBS/OCR validation are separate.'
+    $success = $true
+}
+catch {
+    Write-Host ''
+    Write-Host ('BUILD FAILED: ' + $_.Exception.Message) -ForegroundColor Red
+    Write-Host ('Full diagnostic log: ' + $log)
+}
+finally {
+    if ($transcriptStarted) { Stop-Transcript | Out-Null }
+}
+if (-not $success) { exit 1 }
+exit 0
+
     })
     if ($private.Count -gt 0) { throw 'Private user data detected in publish output; refusing to distribute it.' }
     Set-Content -LiteralPath (Join-Path $portable 'portable.flag') -Value 'Portable mode enabled' -Encoding Ascii

@@ -21,7 +21,7 @@ public sealed class LiveServices : IAppServices
         lock (nanoGate)
         {
             if (!NanoLocalInstalled) throw new TranslatorException(TranslatorStatus.NeedsDownload);
-            nanoRuntime ??= new NanoRuntime(NanoAssets.Executable, NanoAssets.Model, NanoAssets.Device());
+            nanoRuntime ??= new NanoRuntime(NanoAssets.Executable, NanoAssets.Model, NanoAssets.Device(), NanoAssets.BaselineSha256);
             return nanoRuntime.PrepareAsync();
         }
     }

@@ -4,6 +4,26 @@ $stage = $null
 $backup = $null
 $oldMoved = $false
 $newMoved = $false
+# Never follow junctions/symlinks when cloning an installation that contains
+# private data. Walk one directory level at a time before any copy or rename.
+function Assert-NoReparsePoints([string]$Root) {
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $pending.Push($Root)
+    while ($pending.Count -gt 0) {
+        $current = Get-Item -LiteralPath ($pending.Pop()) -Force
+        if (($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'Update refused: symbolic link or junction in installation tree.'
+        }
+        if ($current.PSIsContainer) {
+            foreach ($child in Get-ChildItem -LiteralPath $current.FullName -Force) {
+                if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    throw 'Update refused: symbolic link or junction in installation tree.'
+                }
+                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+            }
+        }
+    }
+}
 try {
     $source = (Resolve-Path -LiteralPath $PSScriptRoot).ProviderPath
     if (-not (Test-Path -LiteralPath (Join-Path $source 'Targemly.exe') -PathType Leaf)) {
@@ -36,6 +56,8 @@ try {
     if ((Get-Process GameTranslatorArabicNova -ErrorAction SilentlyContinue) -or (Get-Process Targemly -ErrorAction SilentlyContinue)) {
         throw 'Close Targemly / Targemly completely before updating.'
     }
+    Assert-NoReparsePoints $source
+    Assert-NoReparsePoints $Target
     $parent = Split-Path -Parent $Target
     $leaf = Split-Path -Leaf $Target
     $unique = [Guid]::NewGuid().ToString('N')

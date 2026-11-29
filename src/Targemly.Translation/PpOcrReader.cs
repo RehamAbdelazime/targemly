@@ -96,7 +96,7 @@ public sealed class PpOcrReader : ITextReader, IDisposable
             englishOutputs = [english.OutputNames[0]];
             englishAlphabet = PpOcr.Alphabet(english.ModelMetadata.CustomMetadataMap["character"]);
         }
-        catch (Exception error) when (error is OnnxRuntimeException or KeyNotFoundException or IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is OnnxRuntimeException or KeyNotFoundException or IOException or UnauthorizedAccessException or InvalidDataException)
         {
             // Ek model açılamazsa genel modelle devam edilir.
             english?.Dispose();

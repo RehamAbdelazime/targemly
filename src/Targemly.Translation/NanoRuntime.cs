@@ -15,6 +15,7 @@ namespace Targemly.Translation;
 public sealed class NanoRuntime : IDisposable
 {
     private readonly string executable, model, device;
+    private readonly string? expectedModelSha256;
     private readonly object gate = new();
     private readonly SemaphoreSlim serial = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
@@ -25,11 +26,12 @@ public sealed class NanoRuntime : IDisposable
     private string? apiKey;
     private bool disposed, ready;
 
-    public NanoRuntime(string executable, string model, string device)
+    public NanoRuntime(string executable, string model, string device, string? expectedModelSha256 = null)
     {
         this.executable = Path.GetFullPath(executable);
         this.model = Path.GetFullPath(model);
         this.device = device;
+        this.expectedModelSha256 = expectedModelSha256;
     }
 
     private void Launch()
@@ -41,8 +43,9 @@ public sealed class NanoRuntime : IDisposable
             if (!File.Exists(executable) || !File.Exists(model))
                 throw new TranslatorException(TranslatorStatus.NeedsDownload);
 
-            // Allocate a loopback port, then hand it to llama.cpp. A binding race fails closed:
-            // our random API key will not authenticate against an unrelated service.
+            // Allocate a loopback port, then hand it to llama.cpp. Authentication
+            // protects the real server; reserving then releasing a port is not
+            // proof of endpoint identity against a malicious local process.
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -97,6 +100,24 @@ public sealed class NanoRuntime : IDisposable
         }
     }
 
+    private async Task VerifyModelBeforeLaunchAsync(CancellationToken ct)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (process is not null || expectedModelSha256 is null) return;
+        }
+        if (!File.Exists(model)) throw new TranslatorException(TranslatorStatus.NeedsDownload);
+        await using var stream = new FileStream(model, FileMode.Open, FileAccess.Read, FileShare.Read,
+            128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
+        if (!string.Equals(Convert.ToHexString(hash), expectedModelSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            SubtitleLog.Write("Nano model integrity check failed");
+            throw new TranslatorException(TranslatorStatus.EngineFailed);
+        }
+    }
+
     public async Task PrepareAsync(CancellationToken cancellationToken = default)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
@@ -107,6 +128,8 @@ public sealed class NanoRuntime : IDisposable
         {
             await serial.WaitAsync(ct).ConfigureAwait(false);
             entered = true;
+            ct.ThrowIfCancellationRequested();
+            await VerifyModelBeforeLaunchAsync(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             Launch();
             RequireRunning();
