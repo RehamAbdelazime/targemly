@@ -207,7 +207,7 @@ public static class ReadingFallback
     public static string FirstReading(Frame image, Func<Frame, string> recognize) =>
         FirstLines(image, frame => Reading.FromText(recognize(frame))).Text;
 
-    public static Reading FirstLines(Frame image, Func<Frame, Reading> recognize)
+    public static Reading FirstLines(Frame image, Func<Frame, Reading> recognize, bool parallel = true)
     {
         var reading = recognize(image);
         if (reading.Lines.Count > 0) return reading;
@@ -220,6 +220,17 @@ public static class ReadingFallback
             () => recognize(image.Crop(x, 0, width, image.Height).Scaled(2)).PlacedIn(stripArea),
             () => recognize(image.Scaled(2)),
         ];
+        // Windows OCR uses one engine instance; avoid concurrent calls from this fallback.
+        // Sequential mode also avoids allocating/upscaling the full crop if the strip succeeds.
+        if (!parallel)
+        {
+            foreach (var fallback in fallbacks)
+            {
+                var candidate = fallback();
+                if (candidate.Lines.Count > 0) return candidate;
+            }
+            return Reading.Empty;
+        }
         var results = new Reading[fallbacks.Length];
         Parallel.For(0, fallbacks.Length, index => results[index] = fallbacks[index]());
         return results.FirstOrDefault(r => r.Lines.Count > 0) ?? Reading.Empty;

@@ -40,7 +40,8 @@ public static class NanoPrompt
 public sealed class NanoTranslator(NanoRuntime runtime, Func<string?> currentGame) : ISpeakerAwareTranslator, IDeferredDialogueTranslator
 {
     private readonly object gate = new();
-    private readonly Queue<string> previous = new();
+    private readonly Queue<(string Text, long At)> previous = new();
+    private const long ContextLifetimeMs = 8000;
     private string? lastGame;
 
     private void ResetForGame(string? game)
@@ -64,7 +65,17 @@ public sealed class NanoTranslator(NanoRuntime runtime, Func<string?> currentGam
         lock (gate)
         {
             ResetForGame(game);
-            context = previous.Count == 0 ? null : "Previous dialogue (context only): " + string.Join(" / ", previous);
+            var now = Environment.TickCount64;
+            while (previous.TryPeek(out var old) && now - old.At > ContextLifetimeMs) previous.Dequeue();
+            // Do not send an identical/revised copy of the target as dialogue context.
+            var normalized = TextMatch.Normalize(text);
+            var relevant = previous.Select(p => p.Text).Where(p =>
+            {
+                var prior = TextMatch.Normalize(p);
+                return prior.Length > 0 && normalized.Length > 0 && prior != normalized &&
+                    !normalized.StartsWith(prior, StringComparison.Ordinal) && !prior.StartsWith(normalized, StringComparison.Ordinal);
+            }).TakeLast(1).ToArray();
+            context = relevant.Length == 0 ? null : "Previous dialogue (context only; do not translate or repeat): " + relevant[0];
         }
         var gender = CharacterProfiles.ForGame(game).GenderOf(speaker);
         return runtime.TranslateAsync(NanoPrompt.Build(text, context, gender), cancellationToken);
@@ -80,7 +91,9 @@ public sealed class NanoTranslator(NanoRuntime runtime, Func<string?> currentGam
             ResetForGame(currentGame());
             // Context is optional and bounded, and contains source only, not guessed Arabic gender.
             if (text.Length > 180) { previous.Clear(); return; }
-            previous.Enqueue(text.Trim());
+            var clean = text.Trim();
+            if (previous.Count > 0 && previous.Last().Text == clean) return;
+            previous.Enqueue((clean, Environment.TickCount64));
             while (previous.Count > 2) previous.Dequeue();
         }
     }

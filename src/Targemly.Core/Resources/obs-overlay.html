@@ -16,9 +16,9 @@
     color: #fff; text-align: center; white-space: pre-line;
     text-shadow: 0 0 0.12em #000, 0 0.06em 0.12em #000;
     background: rgba(0, 0, 0, 0.6);
-    opacity: 0; transition: opacity 0.15s;
+    visibility: hidden; opacity: 0;
   }
-  #line.on { opacity: 1; }
+  #line.on { visibility: visible; opacity: 1; }
   /* A new utterance has its own row. The previous one is brief and muted;
      a corrected OCR/translation replaces its row instead of duplicating it. */
   .subtitle-row { display:block; white-space:pre-line; overflow-wrap:break-word; unicode-bidi:plaintext; }
@@ -110,6 +110,8 @@
     line.style.top = 'auto';
     line.style.transform = ''; // CSS handles x and cover's x/y transform.
     line.style.transformOrigin = '';
+    var bg = fixed.bg !== null ? Number(fixed.bg) : Number(lastStyle.background ?? 60);
+    line.style.background = 'rgba(0, 0, 0, ' + (Number.isFinite(bg) ? Math.max(0, Math.min(100, bg)) / 100 : 0.6) + ')';
     if (cover) {
       line.style.left = ((Number(box.left) + Number(box.right)) * 50) + '%';
       line.style.top = ((Number(box.top) + Number(box.bottom)) * 50) + '%';
@@ -185,8 +187,8 @@
     currentRaw = '';
     currentBox = null;
     currentText = '';
+    line.className = ''; // hide the background immediately, before clearing text
     currentLine.textContent = '';
-    line.className = '';
   }
 
   function sameOrRevision(oldText, nextText) {
