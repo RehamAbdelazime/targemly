@@ -273,7 +273,25 @@ using (var cancelled = new CancellationTokenSource())
     catch (OperationCanceledException) { ignored = true; }
     Check(ignored && progressCount == 0, "Cancelled screen never publishes stale progress");
 }
-Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer and manual cancellation smoke checks passed.");
+// Auto-region throttling and reader ownership belong to a capture source.
+long locateClock = 0;
+int scans = 0;
+var locator = new AutoSubtitleLocator(() => new CountingReader(() => Interlocked.Increment(ref scans)),
+    clock: () => locateClock);
+await locator.OfferAsync(tinyFrame);
+await locator.OfferAsync(tinyFrame);
+Check(scans == 1, "Auto-region throttles duplicate frames");
+locateClock = 999;
+await locator.OfferAsync(tinyFrame);
+Check(scans == 1, "Auto-region learning interval respected");
+locateClock = 1000;
+await locator.OfferAsync(tinyFrame);
+Check(scans == 2, "Auto-region scan resumes at deadline");
+var newLocator = new AutoSubtitleLocator(() => new CountingReader(() => Interlocked.Increment(ref scans)),
+    clock: () => locateClock);
+await newLocator.OfferAsync(tinyFrame);
+Check(scans == 3 && newLocator.Current is null, "New source starts with independent locator state");
+Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation and locator smoke checks passed.");
 
 sealed class AuditReader : ITextReader
 {
@@ -298,4 +316,10 @@ sealed class AuditTranslator : ITextTranslator
         // Deliberately ignores cancellation to simulate a slow native/cloud backend.
         return Result.Task;
     }
+}
+
+
+sealed class CountingReader(Action count) : ITextReader
+{
+    public string Read(Frame image) { count(); return ""; }
 }

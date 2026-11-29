@@ -79,6 +79,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         this.text = text;
         this.post = post;
         settings = NormalizeEngine(settingsStore.Load());
+        subtitleLocator = CreateSubtitleLocator();
         // Migrate the COMPLETE existing JSON history before any bounded UI-history
         // write can discard older entries. Never overwrite cache, JSON or prompts.
         if (services.HistoryFile is { } historyFile)
@@ -161,6 +162,8 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             value = NormalizeEngine(value);
             if (!Set(ref settings, value)) return;
             settingsStore.Save(value);
+            if (old.SourceLanguage != value.SourceLanguage || old.AutoRegion != value.AutoRegion)
+                subtitleLocator = CreateSubtitleLocator();
             if (old.Engine != value.Engine)
             {
                 RefreshTranslatorStatus();
@@ -258,6 +261,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             liveZones = null;
             post(() => SubtitlesCleared?.Invoke());
         }
+        if (!pause && liveZones is null) RebuildLiveZones();
         server.SendStyle(settings.Style);
         server.SendSubtitle(text[pause ? "Subtitle translation paused" : "Subtitle translation resumed"], 1800);
     }
@@ -348,6 +352,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         Interlocked.Increment(ref startGeneration);
         Interlocked.Increment(ref previewGeneration);
         previewLimiter.Reset();
+        subtitleLocator = CreateSubtitleLocator();
         DetachStream();
         pipeline?.Reset();
         pipeline = null;
@@ -357,6 +362,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         frameGate.Reset();
         activeReader = null;
         InvalidateManualWork();
+        server.Clear();
         services.StopNanoLocal();
         SubtitlesPaused = false;
         post(() => SubtitlesCleared?.Invoke());
@@ -376,6 +382,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         if (!isRunning) return;
         Interlocked.Increment(ref previewGeneration);
         previewLimiter.Reset();
+        subtitleLocator = CreateSubtitleLocator();
         liveZones?.Dispose();
         liveZones = null;
         RebuildLiveZones();
@@ -504,7 +511,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         // bitmez; üç kez çevrildikten sonra bir süre okunmaz.
         var repeats = new RepeatedText();
         built.LineFilter = (read, area) => WithoutGarbageLines(repeats.Without(settings.AutoRegion
-            ? autoBand is { } band ? SubtitleFinder.Grow(read, area, (band.Item1, band.Item2), verticalMargin: 0.065) : WithoutOffCenterLines(read, area)
+            ? subtitleLocator.Current is { } location ? SubtitleFinder.Grow(read, area, location.Band, verticalMargin: 0.065) : WithoutOffCenterLines(read, area)
             : read));
         built.PairShown += (source, _) =>
         {
@@ -701,94 +708,23 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // Otomatik altyazı algılama (SubtitleFinder): karenin tamamı ayrı bir okuyucuyla aralıklı okunur (şerit öğrenilene
-    // kadar saniyede bir, sonra iki saniyede bir). Öğrenilen şerit, ayarlarda "otomatik" açıkken okunan alan olur;
-    // hızlı okuma yalnız o şeritte yapılır. Bulgular altyazı günlüğüne "otomatik:" diye yazılır.
-    private const int FindEveryMs = 2000;
-    private const int LearnEveryMs = 1000;
-    /// <summary>Şerit öğrenilene kadar okunan alan: ekranın alt yarısına yakın, kenarlar hariç.</summary>
-    private static readonly CropRegion AutoStart = new(Top: 0.55, Bottom: 0.98, Left: 0.08, Right: 0.92);
-    private readonly SubtitleFinder finder = new();
-    private readonly HashSet<string> findLogged = [];
-    private ITextReader? findReader;
-    private string? findLanguage;
-    private (double Top, double Bottom)? findBand;
-    private volatile CropRegion? autoRegion;
-    /// <summary>Öğrenilen şerit (üst, alt); okunan geniş alandaki satırlar buna göre süzülür.</summary>
-    private volatile Tuple<double, double>? autoBand;
-    /// <summary>Okunan alan şeridin bu kadar üstünden ve altından başlar: uzayan altyazının satırları kesilmesin.</summary>
-    private const double BandMarginTop = 0.08, BandMarginBottom = 0.10;
-    private long lastFind;
-    private int finding;
+    private volatile AutoSubtitleLocator subtitleLocator;
 
-    /// <summary>Altyazının okunduğu alan: otomatikse öğrenilen şerit (henüz öğrenilmediyse geniş alt alan), değilse elle çizilen.</summary>
-    public CropRegion ActiveRegion => settings.AutoRegion ? autoRegion ?? AutoStart : settings.Region;
+    public CropRegion ActiveRegion => settings.AutoRegion
+        ? subtitleLocator.Current?.Region ?? AutoSubtitleLocator.DefaultRegion
+        : settings.Region;
+
+    private AutoSubtitleLocator CreateSubtitleLocator()
+    {
+        var language = settings.SourceLanguage;
+        return new AutoSubtitleLocator(() => services.MakeReader(language), SubtitleLog.Write);
+    }
 
     private void TryFindSubtitles(Frame frame)
     {
-        var at = Environment.TickCount64;
-        // The subtitle log is always on during normal operation. It must NOT
-        // silently enable a second full-screen OCR pass when the user chose a
-        // manual region: that scan competes with the real subtitle OCR and
-        // increases frame CPU usage without changing manual-region results.
-        if (!settings.AutoRegion) return;
-        var every = autoRegion is null ? LearnEveryMs : FindEveryMs;
-        if (at - lastFind < every || Interlocked.Exchange(ref finding, 1) == 1) return;
-        lastFind = at;
-        var language = settings.SourceLanguage;
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                if (findReader is null || findLanguage != language)
-                {
-                    findReader = services.MakeReader(language);
-                    findLanguage = language;
-                }
-                if (findReader is not { } reader) return;
-                var reading = reader.ReadLines(frame, deep: false).WithoutOcrNoise();
-                var took = Environment.TickCount64 - at;
-                foreach (var found in finder.Classify(reading, at))
-                {
-                    if (!findLogged.Add(found.Verdict + ":" + TextMatch.Normalize(found.Line.Text))) continue;
-                    if (findLogged.Count > 600) findLogged.Clear();
-                    var box = found.Line.Box!.Value;
-                    SubtitleLog.Write($"otomatik: {FindName(found.Verdict)} y=%{(box.Top + box.Bottom) * 50:0} x=%{(box.Left + box.Right) * 50:0} " +
-                                      $"({took} ms) {SubtitleLog.Excerpt(found.Line.Text)}");
-                }
-                // Şerit her yeni altyazıyla azıcık oynar; okunan alan yalnız belirgin değişince güncellenir (alan
-                // değişince okuma baştan kararlı hale gelmek zorunda kalır).
-                if (finder.Band is { } band &&
-                    (findBand is not { } old || Math.Abs(old.Top - band.Top) > 0.035 || Math.Abs(old.Bottom - band.Bottom) > 0.035))
-                {
-                    findBand = band;
-                    autoBand = Tuple.Create(band.Top, band.Bottom);
-                    autoRegion = new CropRegion(Math.Max(0, band.Top - BandMarginTop), Math.Min(0.99, band.Bottom + BandMarginBottom), AutoStart.Left, AutoStart.Right);
-                    SubtitleLog.Write($"otomatik: altyazı şeridi %{band.Top * 100:0}–%{band.Bottom * 100:0}" +
-                                      (settings.AutoRegion ? " (okunan alan güncellendi)" : " (elle seçilen alan kullanılıyor)"));
-                }
-            }
-            catch
-            {
-                // Deneme okuması başarısız olursa yalnız o tarama atlanır.
-            }
-            finally
-            {
-                Volatile.Write(ref finding, 0);
-            }
-        });
+        // Manual regions must not trigger a second full-screen OCR pass.
+        if (settings.AutoRegion) _ = subtitleLocator.OfferAsync(frame);
     }
-
-    private static string FindName(SubtitleFinder.Verdict verdict) => verdict switch
-    {
-        SubtitleFinder.Verdict.Subtitle => "ALTYAZI",
-        SubtitleFinder.Verdict.Prompt => "elendi(tuş ipucu)",
-        SubtitleFinder.Verdict.Menu => "elendi(menü)",
-        SubtitleFinder.Verdict.Static => "elendi(sabit yazı)",
-        SubtitleFinder.Verdict.OffCenter => "elendi(ortada değil)",
-        SubtitleFinder.Verdict.NotSentence => "elendi(cümle değil)",
-        _ => "elendi(şerit dışı)",
-    };
 
     private Task StartServerAsync()
     {
