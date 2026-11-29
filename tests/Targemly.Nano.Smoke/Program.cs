@@ -592,11 +592,23 @@ await syncPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5))
 Check(syncSender.Sent == 1 && syncPipeline.LastPair?.Source == syncReader.Text, "Newest caption owns display");
 
 var conflict = new SubtitleStabilizer { AdaptiveProgressiveText = true };
-Check(conflict.Feed("I can go.").Kind == StabilizerKind.Translate, "First complete line");
-Check(conflict.Feed("I can't go.").Kind == StabilizerKind.None, "One fuzzy conflicting read not enough");
+Check(conflict.Feed("I can stay here.").Kind == StabilizerKind.Translate, "First complete line");
+Check(conflict.Feed("I can't stay here.").Kind == StabilizerKind.None, "One fuzzy conflicting read not enough");
 Check(conflict.HasPendingCandidate, "Conflicting near-match demands fresh OCR");
-Check(conflict.Feed("I can't go.", freshObservation: false).Kind == StabilizerKind.None, "Cached near-match not confirmation");
-Check(conflict.Feed("I can't go.").Kind == StabilizerKind.Translate, "Confirmed negation is a new source, not duplicate");
+Check(conflict.Feed("I can't stay here.", freshObservation: false).Kind == StabilizerKind.None, "Cached near-match not confirmation");
+Check(conflict.Feed("I can't stay here.").Kind == StabilizerKind.Translate, "Confirmed negation is a new source, not duplicate");
+
+// A strong OCR decision from an earlier frame is not fresh evidence.
+var quickEvidence = new AuditReader { Text = "Itis the remote to my dad's T" };
+var strongEvidence = new AuditReader { Text = "It is the remote to my dad's T" };
+var evidenceReader = new HybridReader(quickEvidence, strongEvidence, () => 0)
+{
+    RequireFreshEvidence = true,
+    LooksMisread = text => text.StartsWith("Itis", StringComparison.Ordinal)
+};
+Check(evidenceReader.Read(tinyFrame) == strongEvidence.Text && evidenceReader.StrongRuns == 1, "Initial strong evidence");
+strongEvidence.Text = "It is the remote to my dad's TV.";
+Check(evidenceReader.Read(tinyFrame) == strongEvidence.Text && evidenceReader.StrongRuns == 2, "Old strong OCR result cannot certify a new frame");
 
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
