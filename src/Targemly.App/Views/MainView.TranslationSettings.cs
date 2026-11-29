@@ -36,6 +36,8 @@ public partial class MainView
         if (NanoEngineRadio is null || WizardNanoRadio is null || NanoInstallStatus is null) return;
         var local = controller.NanoLocalEnabled;
         var installed = controller.NanoLocalInstalled;
+        // DPAPI loads from disk; reuse the result within this UI refresh.
+        var hasGeminiKey = controller.HasGeminiKey;
         var busy = controller.IsRunning || controller.IsStarting || nanoInstalling || engineKeyBusy || wizardBusy;
         NanoEngineRadio.IsChecked = WizardNanoRadio.IsChecked = local;
         GeminiEngineRadio.IsChecked = WizardGeminiRadio.IsChecked = !local;
@@ -51,13 +53,13 @@ public partial class MainView
         WizardNanoStatus.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
         WizardNanoStatus.Text = UiText.Key(installed ? "engineNanoReady" : "engineWizardMissing");
         NanoChoiceStatus.Text = UiText.Key(installed ? "engineInstalled" : "engineNotInstalled");
-        GeminiChoiceStatus.Text = UiText.Key(controller.HasGeminiKey ? "engineKeySaved" : "engineNoKey");
+        GeminiChoiceStatus.Text = UiText.Key(hasGeminiKey ? "engineKeySaved" : "engineNoKey");
         NanoInstallStatus.Text = UiText.Key(nanoInstalling ? "engineInstalling" : installed ? "engineInstalledDetail" : "engineNanoMissing");
         NanoInstallButton.Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
         NanoInstallButton.IsEnabled = !busy;
         GeminiKeyEditor.IsEnabled = !busy;
-        if (!wizardBusy) WizardKeyStatus.Text = UiText.Key(controller.HasGeminiKey ? "engineKeySaved" : "engineCloudMissing");
-        if (!engineKeyBusy) GeminiKeyStatus.Text = UiText.Key(controller.HasGeminiKey ? "engineKeySaved" : "engineCloudMissing");
+        if (!wizardBusy) WizardKeyStatus.Text = UiText.Key(hasGeminiKey ? "engineKeySaved" : "engineCloudMissing");
+        if (!engineKeyBusy) GeminiKeyStatus.Text = UiText.Key(hasGeminiKey ? "engineKeySaved" : "engineCloudMissing");
         LanguageBox.IsEnabled = !local;
     }
 

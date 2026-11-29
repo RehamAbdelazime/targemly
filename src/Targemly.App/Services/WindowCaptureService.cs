@@ -388,41 +388,46 @@ public static class WindowCaptureService
         IntPtr srcDc = GetDC(IntPtr.Zero);
         if (srcDc == IntPtr.Zero) return null;
 
+        IntPtr memDc = IntPtr.Zero, hBitmap = IntPtr.Zero, oldBmp = IntPtr.Zero;
+        bool selected = false;
         try
         {
-            IntPtr memDc = CreateCompatibleDC(srcDc);
-            IntPtr hBitmap = CreateCompatibleBitmap(srcDc, width, height);
-            IntPtr oldBmp = SelectObject(memDc, hBitmap);
-
-            BitBlt(memDc, 0, 0, width, height, srcDc, x, y, SRCCOPY);
+            memDc = CreateCompatibleDC(srcDc);
+            if (memDc == IntPtr.Zero) return null;
+            hBitmap = CreateCompatibleBitmap(srcDc, width, height);
+            if (hBitmap == IntPtr.Zero) return null;
+            oldBmp = SelectObject(memDc, hBitmap);
+            if (oldBmp == IntPtr.Zero || oldBmp == new IntPtr(-1)) return null;
+            selected = true;
+            if (!BitBlt(memDc, 0, 0, width, height, srcDc, x, y, SRCCOPY)) return null;
 
             var bi = new BITMAPINFO
             {
                 bmiHeader = new BITMAPINFOHEADER
                 {
                     biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
-                    biWidth = width,
-                    biHeight = -height,
-                    biPlanes = 1,
-                    biBitCount = 32,
-                    biCompression = BI_RGB
+                    biWidth = width, biHeight = -height, biPlanes = 1, biBitCount = 32, biCompression = BI_RGB
                 }
             };
 
-            var pixels = new byte[width * height * 4];
-            GetDIBits(memDc, hBitmap, 0, (uint)height, pixels, ref bi, DIB_RGB_COLORS);
-
-            SelectObject(memDc, oldBmp);
-            DeleteObject(hBitmap);
-            DeleteDC(memDc);
-            ReleaseDC(IntPtr.Zero, srcDc);
-
+            // GetDIBits requires the bitmap not to be selected in a DC.
+            var deselected = SelectObject(memDc, oldBmp);
+            if (deselected == IntPtr.Zero || deselected == new IntPtr(-1)) return null;
+            selected = false;
+            var pixels = new byte[checked(width * height * 4)];
+            if (GetDIBits(srcDc, hBitmap, 0, (uint)height, pixels, ref bi, DIB_RGB_COLORS) != height) return null;
             return new Frame(pixels, width, height, width * 4);
         }
-        catch
+        catch (Exception error) when (error is OverflowException or System.ComponentModel.Win32Exception)
         {
-            ReleaseDC(IntPtr.Zero, srcDc);
             return null;
+        }
+        finally
+        {
+            if (selected) SelectObject(memDc, oldBmp);
+            if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+            if (memDc != IntPtr.Zero) DeleteDC(memDc);
+            ReleaseDC(IntPtr.Zero, srcDc);
         }
     }
 

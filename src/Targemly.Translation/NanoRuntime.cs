@@ -149,8 +149,12 @@ public sealed class NanoRuntime : IDisposable
         bool entered = false;
         try
         {
+            long queuedAt = Stopwatch.GetTimestamp();
             await serial.WaitAsync(ct).ConfigureAwait(false);
             entered = true;
+            var waitMs = Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds;
+            if (waitMs >= 10) SubtitleLog.Write($"Nano runtime queue: {waitMs:F1} ms");
+            ct.ThrowIfCancellationRequested();
             RequireRunning();
             if (!ready) throw new TranslatorException(TranslatorStatus.EngineFailed);
             long started = Stopwatch.GetTimestamp();

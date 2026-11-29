@@ -22,3 +22,21 @@ Reviewed source: main 32d4d7ce8dc57b243865bfeb59785d96a1e49d7f, with subtitle-st
 Use the same local gameplay clip, resolution, subtitle region, capture mode and OBS recording settings. Compare main with the feature branch, with warm model and at least 100 independent subtitle transitions; record first visible English, complete readable English and first matching Arabic separately. Report median/P95, missing captions, revisions per utterance, OCR errors, whole-process-tree CPU/RAM/VRAM, and OBS render/encode lag. Include quick dialogue, progressive reveal, bright backgrounds and choices. Test a manual region first, then automatic separately. A faster result with more mistranslations or missing captions is not a pass.
 
 Targets (not measured guarantees): P95 <=500 ms from complete readable source to correct rendered Arabic on the streaming PC; no regression in quality or OBS frame loss; preserve model size and resource budget. No training changes in this branch.
+
+
+## Additional hardening pass
+
+Implemented in the draft PR:
+- Fresh OCR observations only for Nano candidate confirmation. Pending candidates have a 120 ms reuse limit; cached blank reads have a 300 ms reuse limit. These are scheduler targets, not end-to-end guarantees.
+- Pooled integral-image scratch memory and removed a per-pixel temporary array without changing the OCR threshold algorithm. Added deterministic pixel-by-pixel equivalence tests (strided inputs, different sizes and radii).
+- Guarded source-session callbacks and startup completion; restart rebuilds the subtitle pipeline rather than retaining the old source's OCR cache.
+- Desktop capture reconnect uses its own token and pacing state; explicit monitor selection does not switch to another screen.
+- GDI monitor capture checks native return values, deselects the bitmap before GetDIBits, and releases resources in finally.
+- Bounded OBS transport writes (16 pending per client, 2-second deadline), one encoding per broadcast, HTTP headers before events, and unchanged-style suppression.
+- Atomic settings replacement, fixed log flush timeout signaling, incremental history UI updates, fewer repeated DPAPI reads, skipped character profile lookup for unlabeled dialogue and native queue telemetry.
+
+## Scope and outstanding work
+
+This pass is a targeted static source review of the capture, OCR, stabilization, translation, OBS transport/rendering, UI/history, storage, runtime and build paths. The repository inventory contains 158 tracked files at the initial review revision; a complete manual line-by-line review of every file has NOT been completed. No Windows gameplay, end-to-end OBS paint or streaming CPU/VRAM benchmark has been performed here.
+
+Unvalidated/deferred: selective OCR rescue, native capture backend replacement, full-screen/window GDI refactor, background durable archive writer and backpressure, auto-region learner reset across source changes, cancellation stress testing, crash-proof Windows Job Object ownership, runtime binary integrity validation, prompt caching, full Gemini/legacy/cache regression suite and broader architecture cleanup. Keep the current model and existing translation output logic; do not ship or merge until CI and representative runtime measurements pass.

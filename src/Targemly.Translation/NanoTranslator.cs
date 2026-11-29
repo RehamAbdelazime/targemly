@@ -77,7 +77,9 @@ public sealed class NanoTranslator(NanoRuntime runtime, Func<string?> currentGam
             }).TakeLast(1).ToArray();
             context = relevant.Length == 0 ? null : "Previous dialogue (context only; do not translate or repeat): " + relevant[0];
         }
-        var gender = CharacterProfiles.ForGame(game).GenderOf(speaker);
+        // An unlabeled subtitle has no verified speaker. Avoid file metadata,
+        // profile sorting and SHA256 work on the usual speakerless path.
+        var gender = string.IsNullOrWhiteSpace(speaker) ? null : CharacterProfiles.ForGame(game).GenderOf(speaker);
         return runtime.TranslateAsync(NanoPrompt.Build(text, context, gender), cancellationToken);
     }
 

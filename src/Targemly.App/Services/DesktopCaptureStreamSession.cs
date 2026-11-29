@@ -77,7 +77,8 @@ public sealed class DesktopCaptureStreamSession : IStreamSession
                                 monitorCacheAt = startedAt;
                             }
                             var monitors = monitorCache;
-                            var targetMon = monitors.FirstOrDefault(m => m.Index == mIndex) ?? monitors.FirstOrDefault(m => m.IsPrimary);
+                            // An explicitly selected monitor must not fall back to another monitor.
+                            var targetMon = monitors.FirstOrDefault(m => m.Index == mIndex);
                             if (targetMon != null)
                             {
                                 frame = WindowCaptureService.CaptureScreen(targetMon.Left, targetMon.Top, targetMon.Width, targetMon.Height);
@@ -107,7 +108,16 @@ public sealed class DesktopCaptureStreamSession : IStreamSession
                     // 3. Özel bir pencere veya monitör belirtilmemişse genel masaüstünü yakala
                     else
                     {
-                        frame = WindowCaptureService.CaptureScreen();
+                        // Use the actual selected/default monitor dimensions, not a hardcoded 1080p crop.
+                        if (monitorCache == null || startedAt - monitorCacheAt >= 3000)
+                        {
+                            monitorCache = WindowCaptureService.GetDisplayMonitors();
+                            monitorCacheAt = startedAt;
+                        }
+                        var targetMon = monitorCache.FirstOrDefault(m => m.Index == screenIndex)
+                            ?? monitorCache.FirstOrDefault(m => m.IsPrimary);
+                        if (targetMon is not null)
+                            frame = WindowCaptureService.CaptureScreen(targetMon.Left, targetMon.Top, targetMon.Width, targetMon.Height);
                     }
 
                     if (frame != null && !token.IsCancellationRequested)

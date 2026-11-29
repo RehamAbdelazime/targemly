@@ -106,17 +106,45 @@ public partial class MainView
     }
 
     /// <summary>Listeyi denetleyicinin geçmişinden yeniden kurar (en çok 200 satır; satır başına bir kez çağrılır).</summary>
+    private IReadOnlyList<SubtitleHistory.Entry> renderedHistory = Array.Empty<SubtitleHistory.Entry>();
+
     private void ReloadHistory()
     {
-        history.Clear();
-        foreach (var entry in controller.History)
-            history.Add(new SubtitleHistoryItem
-            {
-                Arabic = entry.Translation,
-                English = entry.Source,
-                Time = entry.Date.ToLocalTime().ToString(entry.Date.ToLocalTime().Date == DateTime.Today ? "HH:mm:ss" : "dd.MM HH:mm"),
-                FromPack = entry.Origin == LineOrigin.Pack,
-            });
+        var next = controller.History;
+        // The normal update either replaces the first revision or inserts a new
+        // first item and evicts the oldest. Preserve WPF containers and scroll
+        // position rather than clearing/recreating up to 200 items per subtitle.
+        if (next.Count > 0 && next.Count == renderedHistory.Count &&
+            next[0].Id == renderedHistory[0].Id &&
+            next.Skip(1).SequenceEqual(renderedHistory.Skip(1)))
+        {
+            if (next[0] != renderedHistory[0]) history[0] = RenderHistoryItem(next[0]);
+        }
+        else if (next.Count > 0 && renderedHistory.Count > 0 &&
+                 next[0].Id != renderedHistory[0].Id &&
+                 next.Skip(1).SequenceEqual(renderedHistory.Take(next.Count - 1)))
+        {
+            history.Insert(0, RenderHistoryItem(next[0]));
+            while (history.Count > next.Count) history.RemoveAt(history.Count - 1);
+        }
+        else
+        {
+            history.Clear();
+            foreach (var entry in next) history.Add(RenderHistoryItem(entry));
+        }
+        renderedHistory = next;
+    }
+
+    private static SubtitleHistoryItem RenderHistoryItem(SubtitleHistory.Entry entry)
+    {
+        var local = entry.Date.ToLocalTime();
+        return new SubtitleHistoryItem
+        {
+            Arabic = entry.Translation,
+            English = entry.Source,
+            Time = local.ToString(local.Date == DateTime.Today ? "HH:mm:ss" : "dd.MM HH:mm"),
+            FromPack = entry.Origin == LineOrigin.Pack,
+        };
     }
 
     private void OnClearHistory(object sender, RoutedEventArgs e) => controller.ClearHistory();
