@@ -66,6 +66,13 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
     // quiet interval, not for punctuation that a game may never render.
     public const int UnfinishedQuietMs = 280;
     public bool AdaptiveProgressiveText { get; set; }
+    // Start inference before the publication deadline only after two matching
+    // fresh observations. No request for each newly revealed character.
+    internal const int SpeculationQuietMs = 90;
+    internal long CandidateAgeMs => Math.Max(0, now() - candidateSince);
+    internal bool CanSpeculate(string raw) => AdaptiveProgressiveText &&
+        HasPendingCandidate && candidateCount >= 2 && CandidateAgeMs >= SpeculationQuietMs &&
+        raw.Trim() == candidateRaw && LooksClean(raw) && !OcrNoise.LooksGarbled(raw);
 
     private readonly Func<long> now = clock ?? (() => Environment.TickCount64);
 

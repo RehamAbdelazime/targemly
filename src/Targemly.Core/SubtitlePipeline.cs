@@ -30,6 +30,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         set => stabilizer.AdaptiveProgressiveText = value;
     }
     public int SupersedeSlowRequestAfterMs { get; set; } = 800;
+    /// <summary>Opt in only with an acceptance-gated translator context.</summary>
+    public bool SpeculateWhileStabilizing { get; set; }
+    private SubtitleSpeculation? speculation;
 
     /// <summary>
     /// Paketler açıkken bozuk okunan (OCR izi taşıyan) ve pakette bulunmayan satır en çok bu kadar bekletilir: aynı
@@ -278,6 +281,9 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             currentRead = new SubtitleReadInfo(readCapturedAt, ocrMs, reading.Confidence);
             // Bölge izi ve satırın yeri: okuma boş dönse de satırın yeri değişmediyse satır silinmez (parlak zemin).
             var action = stabilizer.Feed(reading.Text, signature, reading.Box, !RequireFreshOcrConfirmation || !reusedRead);
+            ObserveSpeculation(reading.Text.Trim(), action, !reusedRead);
+            if (AdaptiveProgressiveText && action.Kind == StabilizerKind.Translate)
+                Write($"source confirmation: unchanged={stabilizer.CandidateAgeMs} ms; {SubtitleLog.Excerpt(action.Text!)}");
             // Ekranda duran kötü yeniden okuma her karede not edilir; günlüğe bir kez yazılır.
             if (stabilizer.Note is { } note && note != lastNote)
             {
@@ -400,6 +406,27 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         // Olaylar kilidin dışında çağrılır.
         flushed?.Invoke();
         after?.Invoke();
+    }
+
+    // Called under the pipeline gate. No speculative FIFO and no parallel
+    // translator calls within this pipeline. The confirmed pump has priority.
+    private void ObserveSpeculation(string source, StabilizerAction action, bool fresh)
+    {
+        if (speculation is { } old &&
+            (!old.Matches(source, session) || action.Kind is StabilizerKind.Clear or StabilizerKind.Restore || !SpeculateWhileStabilizing))
+        {
+            if (!old.Invalidated)
+                Write($"speculation discarded: {SubtitleLog.Excerpt(old.Source)}");
+            old.Cancel();
+            if (old.Completion.IsCompleted) speculation = null;
+        }
+        if (!SpeculateWhileStabilizing || !fresh || action.Kind != StabilizerKind.None ||
+            speculation is not null || inFlight is not null || !pump.IsCompleted ||
+            HoldWithoutPacks || PackLookup is not null ||
+            !stabilizer.CanSpeculate(source) || IsGarbage?.Invoke(source) == true ||
+            currentRead is not { } read) return;
+        speculation = new SubtitleSpeculation(source, session, read, translator, now);
+        Write($"speculation started: unchanged={stabilizer.CandidateAgeMs} ms; {SubtitleLog.Excerpt(source)}");
     }
 
     /// <summary>Satırın süreleri günlüğe: kare alınınca başlayan toplam gecikme ve içindeki okuma ve çeviri payı.</summary>
@@ -634,10 +661,12 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         // Türkçe satır göstermektense o satırı kaçırmak yeğdir (düzgün okuması gelirse o gösterilir).
         if (IsGarbage?.Invoke(source) == true && PackLookup?.Invoke(source) is null)
         {
+            speculation?.Cancel();
             Write($"çöp: {SubtitleLog.Excerpt(source)} okunamadı, çevrilmedi");
             return null;
         }
-        var request = new SubtitleRequest(++lastRequested, source, box, session) { Read = read ?? currentRead ?? new SubtitleReadInfo(now(), null, null), QueuedAt = now() };
+        var speculativeRead = speculation is { } early && early.Matches(source, session) ? early.Read : (SubtitleReadInfo?)null;
+        var request = new SubtitleRequest(++lastRequested, source, box, session) { Read = read ?? speculativeRead ?? currentRead ?? new SubtitleReadInfo(now(), null, null), QueuedAt = now() };
         lineOnScreen = request.Number;
         lastSent = (source, ReadingScore(source), now());
         if (PackLookup?.Invoke(source) is { } packed) return ShowPacked(request, packed);
@@ -820,8 +849,12 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         while (true)
         {
             Task running;
-            lock (gate) running = pump;
-            if (running.IsCompleted) return;
+            lock (gate)
+            {
+                var tentative = speculation?.Completion;
+                if (pump.IsCompleted && (tentative is null || tentative.IsCompleted)) return;
+                running = tentative is null ? pump : Task.WhenAll(pump, tentative);
+            }
             await running;
         }
     }
@@ -837,10 +870,42 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         var probe = new TranslationProbe();
         TranslationProbe.Current = probe;
         string translated;
+        SubtitleSpeculation.Result? prepared = null;
         try
         {
             token.ThrowIfCancellationRequested();
-            translated = PublicStreamTextGuard.Sanitize(await translator.TranslateAsync(source, token).ConfigureAwait(false));
+            SubtitleSpeculation? early;
+            lock (gate)
+            {
+                early = speculation;
+                speculation = null; // confirmed pump owns the slot now
+                if (early is not null && !early.Matches(source, request.Session)) early.Cancel();
+            }
+            if (early is not null)
+            {
+                using var registration = token.Register(early.Cancel);
+                // A non-cooperative native backend may still be draining. Never
+                // launch another request concurrently or queue a second guess.
+                var candidate = await early.Completion.ConfigureAwait(false);
+                if (early.Matches(source, request.Session)) prepared = candidate;
+                token.ThrowIfCancellationRequested();
+                lock (gate)
+                {
+                    if (request.Session != session || request.Superseded ||
+                        (synchronizeWithVisibleText && PreferCurrentSubtitle && request.Number != lineOnScreen)) return;
+                }
+            }
+            if (prepared is { } ready)
+            {
+                started = ready.Started;
+                translated = ready.Text;
+                Write(request, $"speculation hit: started {Math.Max(0, request.QueuedAt - started)} ms before confirmation; ready at confirmation={ready.Finished <= request.QueuedAt}");
+            }
+            else
+            {
+                started = now();
+                translated = PublicStreamTextGuard.Sanitize(await translator.TranslateAsync(source, token).ConfigureAwait(false));
+            }
         }
         catch (Exception error)
         {
@@ -858,8 +923,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             return;
         }
 
-        var finished = now();
-        var result = $"{probe.Outcome()} {now() - started} ms";
+        var finished = prepared?.Finished ?? now();
+        var result = $"{prepared?.Outcome ?? probe.Outcome()} {Math.Max(0, finished - started)} ms";
         lock (gate)
         {
             if (request.Session != session || request.Superseded || token.IsCancellationRequested)
@@ -958,6 +1023,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             heldReadings.Clear();
             lastSent = null;
             lastPrefetched = "";
+            speculation?.Cancel();
+            if (speculation?.Completion.IsCompleted == true) speculation = null;
             inFlightCancel?.Cancel();
             recall.Clear();
             LastPair = null;

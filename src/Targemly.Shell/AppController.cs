@@ -489,6 +489,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         // Nano is fast enough to wait for the real source rather than translate
         // every intermediate typewriter fragment. Other engines retain their policy.
         built.AdaptiveProgressiveText = NanoLocalEnabled;
+        built.SpeculateWhileStabilizing = NanoLocalEnabled;
         built.PairShown += liveTranslator.CommitAcceptedSubtitle;
         // Do NOT attach legacy community packs (they contain other languages).
         // No seeded phrases or hardcoded dialogue shortcuts run in the live path.

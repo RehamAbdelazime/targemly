@@ -509,6 +509,60 @@ foreach (var (at, fragment) in new (long, string)[]
 Check(progressiveTranslator.Sources.SequenceEqual(new[] { "Itis the remote to my dad's TV" }) &&
     progressiveSender.Sent == 1, "Progressive OCR reaches inference and display only once");
 
+// Speculation starts before confirmation; even a completed result is private
+// until the exact source is accepted by the stabilizer.
+long specClock = 0;
+var specReader = new AuditReader { Text = "Itis the remote to my dad's TV" };
+var specSender = new AuditSender();
+var specTranslator = new SpeculationAuditTranslator();
+var specPipeline = new SubtitlePipeline(specReader, specTranslator, specSender,
+    clock: () => specClock, synchronizeWithVisibleText: true)
+{
+    AdaptiveProgressiveText = true, SpeculateWhileStabilizing = true,
+    RequireFreshOcrConfirmation = true, PreferCurrentSubtitle = true
+};
+await specPipeline.ProcessAsync(tinyFrame, fullRegion);
+Check(specTranslator.Sources.IsEmpty, "No speculation from one fresh read");
+specClock = 120;
+await specPipeline.ProcessAsync(tinyFrame, fullRegion);
+await specTranslator.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+Check(specSender.Sent == 0, "Tentative inference is not displayed");
+specClock = 220;
+specTranslator.Release.TrySetResult("دي الريموت بتاع التلفزيون بتاع بابا");
+await specPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(specSender.Sent == 0, "Completed tentative result waits for confirmation");
+specClock = 280;
+await specPipeline.ProcessAsync(tinyFrame, fullRegion);
+await specPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(specSender.Sent == 1 && specTranslator.Sources.Count == 1, "Exact confirmation reuses speculative inference once");
+Check(specPipeline.LastMetrics?.TotalMs == 160, "Speculative metrics include wait since observed source frame");
+
+// A changed candidate discards the old result even when the backend ignores
+// cancellation. The confirmed request must not enter inference in parallel.
+specClock = 1000;
+var changedReader = new AuditReader { Text = "Stay close to me" };
+var changedSender = new AuditSender();
+var changedTranslator = new SpeculationAuditTranslator();
+var changedPipeline = new SubtitlePipeline(changedReader, changedTranslator, changedSender,
+    clock: () => specClock, synchronizeWithVisibleText: true)
+{
+    AdaptiveProgressiveText = true, SpeculateWhileStabilizing = true,
+    RequireFreshOcrConfirmation = true, PreferCurrentSubtitle = true
+};
+await changedPipeline.ProcessAsync(tinyFrame, fullRegion);
+specClock = 1120;
+await changedPipeline.ProcessAsync(tinyFrame, fullRegion);
+await changedTranslator.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+specClock = 1170;
+changedReader.Text = "Stay close to me until then, ok?";
+await changedPipeline.ProcessAsync(tinyFrame, fullRegion);
+Check(changedTranslator.FirstToken.IsCancellationRequested && changedSender.Sent == 0, "Changed source cancels speculation without publication");
+Check(changedTranslator.Sources.Count == 1, "One engine invocation while stale work drains");
+changedTranslator.Release.TrySetResult("خليك قريب مني");
+await changedPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(changedTranslator.Sources.SequenceEqual(new[] { "Stay close to me", "Stay close to me until then, ok?" }) &&
+    changedSender.Sent == 1 && changedPipeline.LastPair?.Source == changedReader.Text, "Only exact new caption can publish after cancellation");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader
@@ -581,5 +635,24 @@ sealed class RecordingAuditTranslator : ITextTranslator
     {
         Sources.Add(text);
         return Task.FromResult("دي الريموت بتاع التلفزيون بتاع بابا");
+    }
+}
+
+sealed class SpeculationAuditTranslator : ITextTranslator
+{
+    public System.Collections.Concurrent.ConcurrentQueue<string> Sources { get; } = new();
+    public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<string> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public CancellationToken FirstToken { get; private set; }
+    public Task<string> TranslateAsync(string text, CancellationToken cancellationToken = default)
+    {
+        Sources.Enqueue(text);
+        if (Sources.Count == 1)
+        {
+            FirstToken = cancellationToken;
+            Started.TrySetResult(true);
+            return Release.Task;
+        }
+        return Task.FromResult("خليك قريب مني لحد وقتها، ماشي؟");
     }
 }
