@@ -455,6 +455,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     // translator calls within this pipeline. The confirmed pump has priority.
     private void ObserveSpeculation(string source, StabilizerAction action, bool fresh)
     {
+        if (UsesLiveOwnership && !fresh) return;
         if (speculation is { } old &&
             (!old.Matches(source, session) || action.Kind is StabilizerKind.Clear or StabilizerKind.Restore || !SpeculateWhileStabilizing))
         {
@@ -1153,6 +1154,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             if (speculation?.Completion.IsCompleted == true) speculation = null;
             inFlightCancel?.Cancel();
             recall.Clear();
+            if (UsesLiveOwnership && translator is IAcceptedSubtitleContext accepted)
+                accepted.ResetAcceptedContext();
             LastPair = null;
             LastBox = null;
             LastMetrics = null;

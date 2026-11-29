@@ -94,6 +94,15 @@ public sealed class NanoTranslator(NanoRuntime runtime, Func<string?> currentGam
 
     public void EnableDisplayedOnlyContext() { }
 
+    public void ResetDialogueContext()
+    {
+        lock (gate)
+        {
+            previous.Clear();
+            lastGame = null;
+        }
+    }
+
     public void CommitAcceptedDialogue(string text, string translation, string? speaker)
     {
         if (string.IsNullOrWhiteSpace(text)) return;

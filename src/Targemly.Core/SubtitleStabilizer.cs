@@ -141,7 +141,8 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
 
     /// <summary>Son <see cref="Feed"/> çağrısında bırakılan satır (günlük için); her çağrıda sıfırlanır.</summary>
     public StabilizerNote? Note { get; private set; }
-    public bool HasPendingCandidate => candidate.Length >= 3 &&
+    public bool HasPendingCandidate => (AdaptiveProgressiveText && sent.Length > 0 && emptySince is not null) ||
+        candidate.Length >= 3 &&
         (!IsSame(candidate, sent) || (AdaptiveProgressiveText &&
             (TextMatch.IsProgressiveExtension(candidateRaw, sentRaw) ||
              (EndsSentence(candidateRaw) && EndsSentence(sentRaw) && candidate != TextMatch.Normalize(sentRaw) &&
@@ -154,6 +155,10 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         var time = now();
         var text = TextMatch.Normalize(rawText);
         Note = null;
+        // A reused reading carries neither a new text observation nor a new
+        // location/visibility baseline. In particular, cached emptiness must
+        // not clear a subtitle as if OCR had independently missed it again.
+        if (AdaptiveProgressiveText && !freshObservation) return StabilizerAction.None;
         // 3 karakterden kısa okumalar (gürültü, tek simge) boş kare sayılır.
         if (text.Length < 3)
         {

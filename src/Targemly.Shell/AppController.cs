@@ -487,6 +487,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             looksMisread: text => SubtitlePipeline.ExtraMisreadCheck?.Invoke(text) ?? false)
         {
             Names = names,
+            CombineAdjacentDialogue = !NanoLocalEnabled,
         };
         liveTranslator.EnableDisplayedOnlyContext();
         var built = new SubtitlePipeline(reader, liveTranslator, server,

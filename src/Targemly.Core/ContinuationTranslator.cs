@@ -27,6 +27,13 @@ public sealed partial class ContinuationTranslator(ITextTranslator inner, Func<l
     private readonly Dictionary<string, (string Output, List<(string Body, string Translation, string? Speaker)> Turns,
         (string? Speaker, string Body, string Raw, long At)? NextPrevious)> pending = new(StringComparer.Ordinal);
     private bool displayedOnlyContext;
+    private long contextGeneration;
+
+    // Nano receives the previous accepted dialogue separately in its prompt.
+    // Concatenating it into the target would ask the model to translate words
+    // that are no longer on screen. Keep legacy continuation policy opt-in
+    // through this existing wrapper for other engines.
+    public bool CombineAdjacentDialogue { get; init; } = true;
 
     /// <summary>Ensure cancelled/off-screen subtitles never influence the next model request.</summary>
     public void EnableDisplayedOnlyContext()
@@ -41,27 +48,35 @@ public sealed partial class ContinuationTranslator(ITextTranslator inner, Func<l
     public void CommitAcceptedSubtitle(string source, string translation)
     {
         if (!displayedOnlyContext) return;
-        List<(string Body, string Translation, string? Speaker)>? turns = null;
         lock (gate)
         {
-            if (pending.TryGetValue(source, out var candidate) && candidate.Output == translation)
-            {
-                turns = candidate.Turns;
-                previous = candidate.NextPrevious;
-                pending.Remove(source);
-            }
+            if (!pending.TryGetValue(source, out var candidate) || candidate.Output != translation) return;
+            previous = candidate.NextPrevious;
+            pending.Remove(source);
+            if (inner is IDeferredDialogueTranslator deferred)
+                foreach (var (body, translated, speaker) in candidate.Turns)
+                    deferred.CommitAcceptedDialogue(body, translated, speaker);
         }
-        if (turns is null || inner is not IDeferredDialogueTranslator deferred) return;
-        foreach (var (body, translated, speaker) in turns)
-            deferred.CommitAcceptedDialogue(body, translated, speaker);
+    }
+
+    public void ResetAcceptedContext()
+    {
+        lock (gate)
+        {
+            contextGeneration++;
+            pending.Clear();
+            previous = null;
+            if (inner is IDeferredDialogueTranslator deferred) deferred.ResetDialogueContext();
+        }
     }
 
     private void Stage(string source, string output, IEnumerable<(string Body, string Translation, string? Speaker)> turns,
-        (string? Speaker, string Body, string Raw, long At)? nextPrevious)
+        (string? Speaker, string Body, string Raw, long At)? nextPrevious, long generation, CancellationToken token)
     {
         if (!displayedOnlyContext) return;
         lock (gate)
         {
+            if (generation != contextGeneration || token.IsCancellationRequested) return;
             pending[source] = (output, turns.ToList(), nextPrevious);
             // Don't retain discarded OCR fragments indefinitely.
             while (pending.Count > 48) pending.Remove(pending.Keys.First());
@@ -77,6 +92,9 @@ public sealed partial class ContinuationTranslator(ITextTranslator inner, Func<l
 
     public async Task<string> TranslateAsync(string text, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        long generation;
+        lock (gate) generation = contextGeneration;
         var source = Relabel(WithoutBareLabels(WithIconLabels(WithoutRepeatedLines(text))));
         // Birkaç kişi konuşuyorsa her konuşma kendi adıyla ayrı çevrilir (aynı anda); adlar çevrilmez.
         if (Turns(source) is { Count: > 1 } all)
@@ -92,7 +110,7 @@ public sealed partial class ContinuationTranslator(ITextTranslator inner, Func<l
                 TranslateTurn(turn.Speaker, turn.Body, cancellationToken,
                     (body, translated, who) => collected[index] = (body, translated, who)))).ConfigureAwait(false);
             var result = string.Join('\n', parts);
-            Stage(text, result, collected.OfType<(string Body, string Translation, string? Speaker)>(), null);
+            Stage(text, result, collected.OfType<(string Body, string Translation, string? Speaker)>(), null, generation, cancellationToken);
             return result;
         }
         string? speaker;
@@ -102,7 +120,7 @@ public sealed partial class ContinuationTranslator(ITextTranslator inner, Func<l
         (string Body, string Translation, string? Speaker)? accepted = null;
         var single = await TranslateTurn(speaker, body, cancellationToken,
             (sentence, translated, who) => accepted = (sentence, translated, who)).ConfigureAwait(false);
-        if (accepted is { } item) Stage(text, single, [item], nextPrevious);
+        if (accepted is { } item) Stage(text, single, [item], nextPrevious, generation, cancellationToken);
         return single;
     }
 
@@ -222,7 +240,7 @@ public sealed partial class ContinuationTranslator(ITextTranslator inner, Func<l
             }
         }
         var whole = body;
-        if (previous is { } last && at - last.At <= WithinMs && !body.Contains('\n') && !last.Body.Contains('\n') &&
+        if (CombineAdjacentDialogue && previous is { } last && at - last.At <= WithinMs && !body.Contains('\n') && !last.Body.Contains('\n') &&
             (speaker is null || speaker == last.Speaker) && Continues(last.Body, body) &&
             !SameLine(last.Raw, source) && last.Body.Length + body.Length + 1 <= MaxLength)
         {
@@ -231,7 +249,7 @@ public sealed partial class ContinuationTranslator(ITextTranslator inner, Func<l
         }
         // Aynı satırın yeniden okunması zinciri ilerletmez (yoksa satır kendisiyle birleşirdi).
         var candidate = previous;
-        if (candidate is not { } kept || !SameLine(kept.Raw, source))
+        if (!CombineAdjacentDialogue || candidate is not { } kept || !SameLine(kept.Raw, source))
             candidate = (speaker, whole, source, at);
         if (!displayedOnlyContext) previous = candidate;
         return (speaker, whole, candidate);

@@ -699,6 +699,57 @@ Check(displays.Count(x => x.Text is not null) == 3 &&
 ownerPipeline.Reset();
 Check(displays.Last().Text is null && ownerPipeline.IsCurrentLiveDisplay(displays.Last().Version), "Reset sends authoritative clear");
 
+// Cached blanks cannot independently prove disappearance. The pending
+// absence requests a fresh OCR observation through the existing scheduler.
+long blankClock = 0;
+var blankStable = new SubtitleStabilizer(clock: () => blankClock) { AdaptiveProgressiveText = true };
+Check(blankStable.Feed("Hello there.").Kind == StabilizerKind.Translate, "Initial visible source");
+blankClock = 100;
+Check(blankStable.Feed("").Kind == StabilizerKind.None && blankStable.HasPendingCandidate, "Fresh blank requests confirmation");
+blankClock = 100 + SubtitleStabilizer.ClearAfterMs;
+Check(blankStable.Feed("", freshObservation: false).Kind == StabilizerKind.None, "Cached blank cannot clear");
+Check(blankStable.Feed("").Kind == StabilizerKind.Clear, "Independently observed absence clears");
+
+// Exact immediate dropout restoration must not translate or commit context
+// again, but receives a fresh owner/display version.
+ownerClock = 1000;
+ownerReader.Text = "Hello there.";
+await ownerPipeline.ProcessAsync(tinyFrame, fullRegion);
+await ownerPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+int beforeDropout = ownerTranslator.Sources.Count;
+ownerClock = 1100;
+ownerReader.Text = "";
+await ownerPipeline.ProcessAsync(tinyFrame, fullRegion);
+ownerClock = 2000;
+await ownerPipeline.ProcessAsync(tinyFrame, fullRegion);
+Check(displays.Last().Text is null, "Confirmed disappearance clears UI");
+ownerClock = 2100;
+ownerReader.Text = "Hello there.";
+await ownerPipeline.ProcessAsync(tinyFrame, fullRegion);
+await ownerPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(ownerTranslator.Sources.Count == beforeDropout && displays.Last().Text is not null, "Immediate exact restoration uses accepted result");
+
+// Context is metadata, not old words concatenated into today's target.
+var contextInner = new ContextAuditTranslator();
+var contextWrapper = new ContinuationTranslator(contextInner) { CombineAdjacentDialogue = false };
+contextWrapper.EnableDisplayedOnlyContext();
+var firstContextResult = await contextWrapper.TranslateAsync("We need to");
+contextWrapper.CommitAcceptedSubtitle("We need to", firstContextResult);
+var nextContextResult = await contextWrapper.TranslateAsync("find the key.");
+contextWrapper.CommitAcceptedSubtitle("find the key.", nextContextResult);
+Check(contextInner.Inputs.SequenceEqual(new[] { "We need to", "find the key." }), "Current target excludes previous dialogue");
+Check(contextInner.Accepted.SequenceEqual(contextInner.Inputs), "Only explicit acceptance updates context");
+contextWrapper.ResetAcceptedContext();
+Check(contextInner.Accepted.Count == 0 && contextInner.Resets == 1, "Session reset clears inner context");
+contextInner.BlockNext = true;
+var oldContextWork = contextWrapper.TranslateAsync("Old scene.");
+await contextInner.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+contextWrapper.ResetAcceptedContext();
+contextInner.Release.TrySetResult("مشهد قديم");
+var oldContextResult = await oldContextWork.WaitAsync(TimeSpan.FromSeconds(5));
+contextWrapper.CommitAcceptedSubtitle("Old scene.", oldContextResult);
+Check(contextInner.Accepted.Count == 0, "Late response cannot stage context after reset");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader
@@ -792,4 +843,25 @@ sealed class SpeculationAuditTranslator : ITextTranslator
         }
         return Task.FromResult("خليك قريب مني لحد وقتها، ماشي؟");
     }
+}
+
+sealed class ContextAuditTranslator : ITextTranslator, IDeferredDialogueTranslator
+{
+    public List<string> Inputs { get; } = [];
+    public List<string> Accepted { get; } = [];
+    public int Resets { get; private set; }
+    public bool BlockNext { get; set; }
+    public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<string> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public Task<string> TranslateAsync(string text, CancellationToken cancellationToken = default)
+    {
+        Inputs.Add(text);
+        if (!BlockNext) return Task.FromResult("ترجمة");
+        BlockNext = false;
+        Started.TrySetResult(true);
+        return Release.Task;
+    }
+    public void EnableDisplayedOnlyContext() { }
+    public void CommitAcceptedDialogue(string text, string translation, string? speaker) => Accepted.Add(text);
+    public void ResetDialogueContext() { Resets++; Accepted.Clear(); }
 }

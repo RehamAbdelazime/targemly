@@ -54,12 +54,14 @@ public interface IDeferredDialogueTranslator
 {
     void EnableDisplayedOnlyContext();
     void CommitAcceptedDialogue(string text, string translation, string? speaker);
+    void ResetDialogueContext() { }
 }
 
 /// <summary>Live subtitle wrapper receives this only after the pipeline displayed its result.</summary>
 public interface IAcceptedSubtitleContext
 {
     void CommitAcceptedSubtitle(string source, string translation);
+    void ResetAcceptedContext() { }
 }
 
 public enum TranslatorStatus
