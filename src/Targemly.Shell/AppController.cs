@@ -470,6 +470,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         var names = new SpeakerNames();
         if (reader is HybridReader hybrid)
         {
+            hybrid.RequireFreshEvidence = NanoLocalEnabled;
             hybrid.NeedsStrong = names.NeedsCheck;
             hybrid.StrongRead = names.Confirm;
         }
@@ -490,7 +491,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         // every intermediate typewriter fragment. Other engines retain their policy.
         built.AdaptiveProgressiveText = NanoLocalEnabled;
         built.SpeculateWhileStabilizing = NanoLocalEnabled;
-        built.PairShown += liveTranslator.CommitAcceptedSubtitle;
+        // Nano commits context inside the accepted-source transaction;
+        // other engines keep their legacy PairShown callback.
+        if (!NanoLocalEnabled) built.PairShown += liveTranslator.CommitAcceptedSubtitle;
         // Do NOT attach legacy community packs (they contain other languages).
         // No seeded phrases or hardcoded dialogue shortcuts run in the live path.
         // The user-owned caches and external character facts remain available.

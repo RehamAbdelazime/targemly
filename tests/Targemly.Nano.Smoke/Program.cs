@@ -563,6 +563,41 @@ await changedPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(
 Check(changedTranslator.Sources.SequenceEqual(new[] { "Stay close to me", "Stay close to me until then, ok?" }) &&
     changedSender.Sent == 1 && changedPipeline.LastPair?.Source == changedReader.Text, "Only exact new caption can publish after cancellation");
 
+// A new incomplete source retires an old in-flight result before the
+// new source becomes translation-ready; cancellation is not tied to enqueue.
+long syncClock = 0;
+var syncReader = new AuditReader { Text = "Hello there." };
+var syncSender = new AuditSender();
+var syncTranslator = new SpeculationAuditTranslator();
+var syncPipeline = new SubtitlePipeline(syncReader, syncTranslator, syncSender,
+    clock: () => syncClock, synchronizeWithVisibleText: true)
+{
+    AdaptiveProgressiveText = true, RequireFreshOcrConfirmation = true, PreferCurrentSubtitle = true
+};
+await syncPipeline.ProcessAsync(tinyFrame, fullRegion);
+await syncTranslator.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+syncClock = 100;
+syncReader.Text = "We should keep a look-out";
+await syncPipeline.ProcessAsync(tinyFrame, fullRegion);
+Check(!syncTranslator.FirstToken.IsCancellationRequested, "One uncertain reading does not retire the old source");
+syncClock = 200;
+await syncPipeline.ProcessAsync(tinyFrame, fullRegion);
+Check(syncTranslator.FirstToken.IsCancellationRequested && syncSender.Cleared > 0, "Corroborated new source retires previous inference before confirmation");
+syncTranslator.Release.TrySetResult("أهلا");
+await syncPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(syncSender.Sent == 0, "Retired result cannot publish even if native cancellation is ignored");
+syncClock = 380;
+await syncPipeline.ProcessAsync(tinyFrame, fullRegion);
+await syncPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(syncSender.Sent == 1 && syncPipeline.LastPair?.Source == syncReader.Text, "Newest caption owns display");
+
+var conflict = new SubtitleStabilizer { AdaptiveProgressiveText = true };
+Check(conflict.Feed("I can go.").Kind == StabilizerKind.Translate, "First complete line");
+Check(conflict.Feed("I can't go.").Kind == StabilizerKind.None, "One fuzzy conflicting read not enough");
+Check(conflict.HasPendingCandidate, "Conflicting near-match demands fresh OCR");
+Check(conflict.Feed("I can't go.", freshObservation: false).Kind == StabilizerKind.None, "Cached near-match not confirmation");
+Check(conflict.Feed("I can't go.").Kind == StabilizerKind.Translate, "Confirmed negation is a new source, not duplicate");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader
@@ -575,7 +610,8 @@ sealed class AuditSender : ISubtitleSender
 {
     public int Sent { get; private set; }
     public void SendSubtitle(string text, int durationMs = 15000, TextBox? box = null, bool paragraphs = false, bool replaces = false) => Sent++;
-    public void Clear() { }
+    public int Cleared { get; private set; }
+    public void Clear() => Cleared++;
 }
 
 sealed class AuditTranslator : ITextTranslator

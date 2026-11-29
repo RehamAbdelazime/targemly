@@ -36,6 +36,9 @@ public sealed partial class HybridReader(ITextReader fast, ITextReader strong, F
 
     /// <summary>Okuma bozuk mu (yazım denetimi); verilmezse yalnız <see cref="OcrNoise.LooksGarbled"/>.</summary>
     public Func<string, bool>? LooksMisread { get; set; }
+    /// <summary>Live source confirmation must not count an older strong OCR
+    /// result as independent evidence from the current image.</summary>
+    public bool RequireFreshEvidence { get; set; }
     /// <summary>Okumanın puanı (yüksek: daha çok gerçek sözcük); verilmezse <see cref="OcrNoise.Score"/>.</summary>
     public Func<string, int>? Score { get; set; }
     /// <summary>
@@ -68,6 +71,7 @@ public sealed partial class HybridReader(ITextReader fast, ITextReader strong, F
         var text = quick.Text.Trim();
         if (text.Length == 0)
         {
+            if (RequireFreshEvidence) remembered = null;
             // Hızlı okuyucu boş: çoğu zaman ekranda altyazı yoktur. Güçlü okuyucu seyrek denenir.
             if (now() - lastProbe < ProbeEveryMs) return quick;
             lastProbe = now();
@@ -82,8 +86,10 @@ public sealed partial class HybridReader(ITextReader fast, ITextReader strong, F
         // Aynı yazı hâlâ ekranda: güçlü okuyucunun az önceki kararı kullanılır.
         // Hızlı okuyucu ekranda duran yazıyı kareden kareye biraz farklı okur; neredeyse aynı okuma aynı yazıdır.
         // Yazı uzuyorsa (kelime kelime beliren altyazı) eski karar kullanılmaz; yoksa sonu kaybolurdu.
-        if (remembered is { } memo && now() - memo.At < RememberMs && SameText(memo.Quick, text) &&
-            Letters(text) * 10 <= Letters(memo.Quick) * 11)
+        if (remembered is { } memo && now() - memo.At < RememberMs &&
+            (RequireFreshEvidence
+                ? memo.Quick == text && memo.Result is null
+                : SameText(memo.Quick, text) && Letters(text) * 10 <= Letters(memo.Quick) * 11))
             return memo.Result ?? (Misread(text) ? Tidy(quick) : quick);
         if (!Misread(text))
         {

@@ -383,8 +383,14 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             }
             switch (action.Kind)
             {
+                case StabilizerKind.Retire:
+                    RetireVisibleSource();
+                    sender.Clear();
+                    Write("source retired: corroborated new text is still stabilizing");
+                    break;
                 case StabilizerKind.Clear:
-                    LineLeft();
+                    if (AdaptiveProgressiveText && synchronizeWithVisibleText) RetireVisibleSource();
+                    else LineLeft();
                     sender.Clear();
                     Write("kalktı: bölge boş okundu, ekran temizlendi");
                     break;
@@ -393,9 +399,12 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                     // the English on-screen subtitle changes. Never let its 15-second
                     // display timer carry the previous line into the next dialogue.
                     if (synchronizeWithVisibleText && LastPair is not null &&
-                        !RevisesShown(action.Text!)) sender.Clear();
+                        (AdaptiveProgressiveText || !RevisesShown(action.Text!))) sender.Clear();
                     LineLeft();
                     after = TranslateOrHold(action.Text!, box);
+                    // Garbage rejection leaves no new request to supersede the old one.
+                    if (AdaptiveProgressiveText && synchronizeWithVisibleText && lineOnScreen is null)
+                        RetireVisibleSource();
                     break;
                 case StabilizerKind.Restore:
                     LineLeft();
@@ -645,6 +654,20 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     }
 
     /// <summary>Ekrandaki satır kalktı (ya da yerine başkası geldi); çevirisi sürüyorsa ne zaman kalktığı not edilir.</summary>
+    // Caller holds gate. A source retirement is independent of translation
+    // completion, and no obsolete queued request may keep the engine occupied.
+    private void RetireVisibleSource()
+    {
+        LineLeft();
+        pending.Clear("skipped: source retired before inference", Write);
+        if (inFlight is { } old && !old.Superseded)
+        {
+            old.Superseded = true;
+            inFlightCancel?.Cancel();
+            Write(old, "cancelled: source retired");
+        }
+    }
+
     private void LineLeft()
     {
         if (lineOnScreen is not { } number) return;
@@ -939,7 +962,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         LineMetrics metrics;
         lock (gate)
         {
-            if (request.Session != session) return;
+            if (request.Session != session || token.IsCancellationRequested || request.Superseded) return;
             // Çevirisi kendisiyle aynı dönen satır çoğunlukla zaten hedef dildedir; ama konuşmacısı belli satırda bu, çevrilmeyen
             // bir ad ya da büyüdür ("Scott Coleman: Protego!"). O satır da gösterilir: yoksa TV'de önceki çeviri kalıyordu.
             // Sözünde küçük harf olmalı: büyük harfli jenerik satırı ("PRODUCTION DIRECTOR: SOPHIE BUHLER") konuşma değildir.
@@ -979,6 +1002,10 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             // Satır hâlâ ekrandaysa kalkınca silinir; kalktıysa okunacak kadar gösterilir.
             metrics = Publish(request, translated, onScreen ? 15000 : ReadingTime(translated),
                 LineOrigin.Engine, (started, finished));
+            // Commit accepted dialogue before releasing the source gate: a
+            // newer OCR revision cannot start inference on stale context.
+            if (AdaptiveProgressiveText && translator is IAcceptedSubtitleContext accepted)
+                accepted.CommitAcceptedSubtitle(source, translated);
             var read = request.Read;
             Write(request, $"latency breakdown: capture-to-queue={Math.Max(0, request.QueuedAt - read.CapturedAt)} ms; queue={Math.Max(0, started - request.QueuedAt)} ms; translation={Math.Max(0, finished - started)} ms; result-to-dispatch={Math.Max(0, now() - finished)} ms; OBS paint not measured");
         }
