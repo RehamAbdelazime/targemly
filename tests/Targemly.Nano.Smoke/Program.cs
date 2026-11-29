@@ -179,7 +179,36 @@ try
     Check(File.ReadAllText(legacyFile) == legacyJson, "Legacy history remains untouched");
 }
 finally { Directory.Delete(testDirectory, recursive: true); }
-Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline and persistence smoke checks passed.");
+// Real loopback SSE test: snapshot precedes live messages; queued clear cannot
+// overtake subtitle/zone events; a stopped listener cannot be restarted by a late client.
+using (var server = new SubtitleServer(port: 0, pingInterval: TimeSpan.FromMinutes(1)))
+{
+    int port = await server.StartAsync();
+    Check(await server.StartAsync() == port, "SSE start is idempotent");
+    server.SendSubtitle("قديم");
+    using var tcp = new System.Net.Sockets.TcpClient();
+    await tcp.ConnectAsync(System.Net.IPAddress.Loopback, port);
+    using var stream = tcp.GetStream();
+    await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes("GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+    using var lines = new StreamReader(stream);
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    async Task<string> NextEvent()
+    {
+        while (await lines.ReadLineAsync(deadline.Token) is { } line)
+            if (line.StartsWith("event: ", StringComparison.Ordinal)) return line[7..];
+        throw new Exception("Unexpected SSE disconnect");
+    }
+    Check(await NextEvent() == "subtitle", "SSE initial snapshot");
+    server.SendSubtitle("جديد");
+    server.Clear();
+    server.SendZone(2, "مهمة", 5000, new TextBox(0, 0, 1, 1));
+    server.ClearZone(2);
+    foreach (var name in new[] { "subtitle", "clear", "zone", "zone-clear" })
+        Check(await NextEvent() == name, "SSE FIFO: " + name);
+    server.Stop();
+    Check(server.ConnectedClients == 0, "SSE stop removes all clients");
+}
+Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence and SSE smoke checks passed.");
 
 sealed class AuditReader : ITextReader
 {

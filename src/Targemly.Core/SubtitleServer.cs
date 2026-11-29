@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.Channels;
 
 namespace Targemly.Core;
 
@@ -81,8 +82,13 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
     {
         public TcpClient Tcp { get; } = tcp;
         public Stream Stream { get; } = tcp.GetStream();
-        public SemaphoreSlim WriteLock { get; } = new(1, 1);
-        public int PendingWrites;
+        public Channel<byte[]> Outbox { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(16)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.Wait,
+            AllowSynchronousContinuations = false,
+        });
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -141,34 +147,40 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
     /// <summary>Sunucuyu başlatır ve dinlenen portu döner (<c>port: 0</c> ise rastgele seçilen port).</summary>
     public Task<int> StartAsync()
     {
-        var listener = new TcpListener(IPAddress.Loopback, port);
-        listener.Start();
-        this.listener = listener;
-        _ = AcceptLoop(listener);
-        var every = pingInterval ?? TimeSpan.FromSeconds(15);
-        pingTimer = new Timer(_ => Broadcast(PingFrame), null, every, every);
-        return Task.FromResult(((IPEndPoint)listener.LocalEndpoint).Port);
+        lock (gate)
+        {
+            if (listener is { } existing)
+                return Task.FromResult(((IPEndPoint)existing.LocalEndpoint).Port);
+            var started = new TcpListener(IPAddress.Loopback, port);
+            started.Start();
+            listener = started;
+            _ = AcceptLoop(started);
+            var every = pingInterval ?? TimeSpan.FromSeconds(15);
+            pingTimer = new Timer(_ =>
+            {
+                lock (gate)
+                    if (ReferenceEquals(listener, started)) Broadcast(PingFrame);
+            }, null, every, every);
+            return Task.FromResult(((IPEndPoint)started.LocalEndpoint).Port);
+        }
     }
 
     public void Stop()
     {
-        pingTimer?.Dispose();
-        pingTimer = null;
-        // A stopped session must not replay its last caption when restarted.
-        lock (gate)
-        {
-            activeSubtitle = null;
-            activeZoneEvents.Clear();
-        }
-        listener?.Stop();
-        listener = null;
         List<Client> closing;
         lock (gate)
         {
+            pingTimer?.Dispose();
+            pingTimer = null;
+            listener?.Stop();
+            listener = null;
+            // A stopped session must not replay its last caption when restarted.
+            activeSubtitle = null;
+            activeZoneEvents.Clear();
             closing = [.. clients];
             clients.Clear();
         }
-        foreach (var client in closing) client.Tcp.Dispose();
+        foreach (var client in closing) CloseClient(client);
     }
 
     public void Dispose() => Stop();
@@ -188,17 +200,19 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
         };
         if (paragraphs) json["paragraphs"] = true;
         if (replaces) json["replace"] = true;
-        SubtitleStyle? style;
-        lock (gate) style = lastStyle;
-        // Örtme yerleşiminde zemin tek parça olsun diye kutu çevirinin sığacağı kadar büyütülür.
-        if (box is { } b)
+        lock (gate)
         {
-            var cover = style is { Placement: SubtitlePlacement.Cover } && !paragraphs;
-            // Zemin satırdan satıra zıplamasın, aynı altyazıda daralmasın (StableCover).
-            json["box"] = BoxJson(cover ? stableCover.Next(CoverFit.Box(b, text, style!.FontSize), newLine: !replaces) : b);
+            var style = lastStyle;
+            // Örtme yerleşiminde zemin tek parça olsun diye kutu çevirinin sığacağı kadar büyütülür.
+            if (box is { } b)
+            {
+                var cover = style is { Placement: SubtitlePlacement.Cover } && !paragraphs;
+                // Zemin satırdan satıra zıplamasın, aynı altyazıda daralmasın (StableCover).
+                json["box"] = BoxJson(cover ? stableCover.Next(CoverFit.Box(b, text, style!.FontSize), newLine: !replaces) : b);
+            }
+            activeSubtitle = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + durationMs, json);
+            Broadcast(Frame("subtitle", json));
         }
-        lock (gate) activeSubtitle = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + durationMs, json);
-        Broadcast(Frame("subtitle", json), subtitle: true);
         EventSent?.Invoke(new SubtitleEvent(SubtitleEventKind.Subtitle, text, durationMs, paragraphs, replaces));
     }
 
@@ -209,8 +223,11 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
 
     public void Clear()
     {
-        lock (gate) activeSubtitle = null;
-        Broadcast(Frame("clear", new SortedDictionary<string, object>()), subtitle: true);
+        lock (gate)
+        {
+            activeSubtitle = null;
+            Broadcast(Frame("clear", new SortedDictionary<string, object>()));
+        }
         EventSent?.Invoke(SubtitleEvent.Cleared);
     }
 
@@ -231,7 +248,7 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             if (item.Paragraphs) json["paragraphs"] = true;
             return json;
         }).ToList();
-        Broadcast(Frame("screen", new SortedDictionary<string, object> { ["duration"] = durationMs, ["items"] = list }), subtitle: true);
+        Broadcast(Frame("screen", new SortedDictionary<string, object> { ["duration"] = durationMs, ["items"] = list }));
     }
 
     /// <summary>TV'deki "ekranı çevir" çevirilerini kaldırır (altyazıya dokunmaz).</summary>
@@ -250,25 +267,33 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             ["box"] = BoxJson(box),
             ["kind"] = kind,
         };
-        lock (gate) activeZoneEvents[slot] =
-            (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + duration, payload);
-        Broadcast(Frame("zone", payload), subtitle: true);
+        lock (gate)
+        {
+            activeZoneEvents[slot] = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + duration, payload);
+            Broadcast(Frame("zone", payload));
+        }
     }
 
     public void ClearZone(int slot)
     {
         if (slot is < 2 or > 4) return;
-        lock (gate) activeZoneEvents.Remove(slot);
-        Broadcast(Frame("zone-clear", new SortedDictionary<string, object> { ["slot"] = slot }), subtitle: true);
+        lock (gate)
+        {
+            activeZoneEvents.Remove(slot);
+            Broadcast(Frame("zone-clear", new SortedDictionary<string, object> { ["slot"] = slot }));
+        }
     }
 
     public void ClearZones()
     {
-        lock (gate) activeZoneEvents.Clear();
-        Broadcast(Frame("zones-clear", new SortedDictionary<string, object>()), subtitle: true);
+        lock (gate)
+        {
+            activeZoneEvents.Clear();
+            Broadcast(Frame("zones-clear", new SortedDictionary<string, object>()));
+        }
     }
 
-    public void ClearScreen() => Broadcast(Frame("screen-clear", new SortedDictionary<string, object>()), subtitle: true);
+    public void ClearScreen() => Broadcast(Frame("screen-clear", new SortedDictionary<string, object>()));
 
     private static SortedDictionary<string, object> BoxJson(TextBox b) => new()
     {
@@ -281,8 +306,8 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
         {
             if (lastStyle == style) return;
             lastStyle = style;
+            Broadcast(StyleFrame(style));
         }
-        Broadcast(StyleFrame(style), subtitle: true);
     }
 
     // --- Bağlantılar ---
@@ -300,11 +325,11 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
                 Interlocked.Decrement(ref servingRequests);
                 continue;
             }
-            _ = Serve(tcp);
+            _ = Serve(tcp, listener);
         }
     }
 
-    private async Task Serve(TcpClient tcp)
+    private async Task Serve(TcpClient tcp, TcpListener owner)
     {
         try
         {
@@ -325,7 +350,7 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
                 await tcp.GetStream().WriteAsync(Encoding.ASCII.GetBytes(optionsHead));
                 tcp.Dispose();
             }
-            else if (method == "GET" && path == "/events") await OpenStream(tcp);
+            else if (method == "GET" && path == "/events") await OpenStream(tcp, owner);
             else if (method == "GET" && path == "/obs") await RespondAndClose(tcp, ObsOverlay, "text/html; charset=utf-8");
             else await RespondAndClose(tcp, "404 Not Found");
         }
@@ -379,7 +404,7 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
         tcp.Dispose();
     }
 
-    private async Task OpenStream(TcpClient tcp)
+    private async Task OpenStream(TcpClient tcp, TcpListener owner)
     {
         var head = new StringBuilder()
             .Append("HTTP/1.1 200 OK\r\n")
@@ -392,11 +417,15 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             .Append("retry: 2000\n\n")
             .Append(": ping\n\n");
         var client = new Client(tcp);
-        // Reserve the write lock BEFORE publishing the client; no subtitle event
-        // may precede the HTTP headers and initial snapshot.
-        await client.WriteLock.WaitAsync();
+        // Register the client and take its snapshot atomically. Subsequent
+        // events queue in FIFO order until the initial HTTP response is written.
         lock (gate)
         {
+            if (!ReferenceEquals(listener, owner))
+            {
+                CloseClient(client);
+                return;
+            }
             if (lastStyle is { } style) head.Append(StyleFrame(style));
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (var entry in activeZoneEvents.OrderBy(item => item.Key))
@@ -428,9 +457,17 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             Remove(client);
             return;
         }
-        finally { client.WriteLock.Release(); }
-        ClientsChanged?.Invoke(ConnectedClients);
-        await WatchForClose(client);
+        var writer = WriteLoop(client);
+        try
+        {
+            ClientsChanged?.Invoke(ConnectedClients);
+            await WatchForClose(client);
+        }
+        finally
+        {
+            Remove(client);
+            await writer.ConfigureAwait(false);
+        }
     }
 
     /// <summary>İstemci bağlantıyı kapattığında listeden çıkarır.</summary>
@@ -453,48 +490,44 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             if (!clients.Remove(client)) return;
             count = clients.Count;
         }
-        client.Tcp.Dispose();
+        CloseClient(client);
         ClientsChanged?.Invoke(count);
     }
 
-    private void Broadcast(string frame, bool subtitle = false)
+    private static void CloseClient(Client client)
     {
-        List<Client> targets;
-        lock (gate) targets = [.. clients];
-        if (targets.Count == 0) return;
-        var bytes = Encoding.UTF8.GetBytes(frame);
-        foreach (var client in targets)
+        client.Outbox.Writer.TryComplete();
+        client.Tcp.Dispose();
+    }
+
+    private void Broadcast(string frame)
+    {
+        lock (gate)
         {
-            // A stalled browser must not retain an unbounded queue of stale captions.
-            if (Interlocked.Increment(ref client.PendingWrites) > 16)
+            if (clients.Count == 0) return;
+            var bytes = Encoding.UTF8.GetBytes(frame);
+            foreach (var client in clients)
             {
-                Interlocked.Decrement(ref client.PendingWrites);
-                Remove(client);
-                continue;
+                // Never wait for a slow browser while holding the state lock.
+                // Disconnect on overflow; reconnect receives the latest snapshot.
+                if (!client.Outbox.Writer.TryWrite(bytes)) CloseClient(client);
             }
-            _ = Write(client, bytes);
         }
     }
 
-    private async Task Write(Client client, byte[] bytes)
+    private async Task WriteLoop(Client client)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        bool entered = false;
         try
         {
-            await client.WriteLock.WaitAsync(timeout.Token);
-            entered = true;
-            await client.Stream.WriteAsync(bytes, timeout.Token);
-            // NetworkStream is unbuffered; no additional FlushAsync is necessary.
+            await foreach (var bytes in client.Outbox.Reader.ReadAllAsync().ConfigureAwait(false))
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await client.Stream.WriteAsync(bytes, timeout.Token).ConfigureAwait(false);
+            }
         }
         catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
         {
             Remove(client);
-        }
-        finally
-        {
-            if (entered) client.WriteLock.Release();
-            Interlocked.Decrement(ref client.PendingWrites);
         }
     }
 
