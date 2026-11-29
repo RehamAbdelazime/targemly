@@ -525,13 +525,19 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         // Şeride düşen arayüz yazısı (envanter çubuğu, savaş günlüğü) kısa sürede aynen yinelenir ve cümle gibi
         // bitmez; üç kez çevrildikten sonra bir süre okunmaz.
         var repeats = new RepeatedText();
-        built.LineFilter = (read, area) => WithoutGarbageLines(repeats.Without(settings.AutoRegion
-            ? subtitleLocator.Current is { } location ? SubtitleFinder.Grow(read, area, location.Band, verticalMargin: 0.065) : WithoutOffCenterLines(read, area)
-            : read));
-        built.PairShown += (source, _) =>
+        var useLegacyRepeatFilter = !NanoLocalEnabled;
+        built.LineFilter = (read, area) =>
         {
-            if (repeats.Note(source) is { } blocked) SubtitleLog.Write($"arayüz yazısı: {SubtitleLog.Excerpt(blocked)} yineleniyor, artık çevrilmeyecek");
+            var selected = settings.AutoRegion
+                ? subtitleLocator.Current is { } location ? SubtitleFinder.Grow(read, area, location.Band, verticalMargin: 0.065) : WithoutOffCenterLines(read, area)
+                : read;
+            return WithoutGarbageLines(useLegacyRepeatFilter ? repeats.Without(selected) : selected);
         };
+        if (useLegacyRepeatFilter)
+            built.PairShown += (source, _) =>
+            {
+                if (repeats.Note(source) is { } blocked) SubtitleLog.Write($"arayüz yazısı: {SubtitleLog.Excerpt(blocked)} yineleniyor, artık çevrilmeyecek");
+            };
         // Cümlenin başı okunamamış parça ("bad at surrendering.") bozuk okumadır: tamamı gelsin diye bekletilir;
         // çok kısaysa ya da sözcüklerinin çoğu gerçek değilse hiç çevrilmez.
         var misread = built.LooksMisread;
@@ -549,7 +555,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         // A sentence can remain on screen for seconds even when spellcheck marks
         // one or two OCR words as invalid. Drop obvious UI noise, but do not
         // silently lose a readable dialogue line just because of an OCR typo.
-        built.IsGarbage = source => !LiveDialogueQuality.IsRecoverable(source, SubtitlePipeline.ExtraWordCheck) &&
+        built.IsGarbage = source => !LiveDialogueQuality.IsRecoverable(source, SubtitlePipeline.ExtraWordCheck, allowUnpunctuated: !useLegacyRepeatFilter) &&
             ((SubtitlePipeline.ExtraGarbageCheck?.Invoke(source) ?? false) ||
              (Misspelling.IsOrphanFragment(source, built.LastPair?.Source) &&
               source.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length <= 3));

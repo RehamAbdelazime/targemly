@@ -141,12 +141,25 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
 
     /// <summary>Son <see cref="Feed"/> çağrısında bırakılan satır (günlük için); her çağrıda sıfırlanır.</summary>
     public StabilizerNote? Note { get; private set; }
-    public bool HasPendingCandidate => (AdaptiveProgressiveText && sent.Length > 0 && emptySince is not null) ||
-        (candidate.Length >= 3 || (AdaptiveProgressiveText && IsShortSpeech(candidateRaw))) &&
-        (!IsSame(candidate, sent) || (AdaptiveProgressiveText &&
-            (TextMatch.IsProgressiveExtension(candidateRaw, sentRaw) ||
-             (EndsSentence(candidateRaw) && EndsSentence(sentRaw) && candidate != TextMatch.Normalize(sentRaw) &&
-              LooksClean(candidateRaw) && !OcrNoise.LooksGarbled(candidateRaw)))));
+    private bool pendingEvidence;
+    public bool HasPendingCandidate => AdaptiveProgressiveText
+        ? pendingEvidence
+        : candidate.Length >= 3 && !IsSame(candidate, sent);
+
+    // A clean, different reading may be a new caption even without terminal
+    // punctuation. Preserve whole/prefix/suffix clipping protection; require
+    // corroboration for ambiguous near-matches instead of treating them as
+    // permanently identical.
+    private bool IsCleanConflict(string raw, string normalized, bool garbled)
+    {
+        if (!AdaptiveProgressiveText || sentRaw.Length == 0 || garbled || !LooksClean(raw)) return false;
+        var old = TextMatch.Normalize(sentRaw);
+        if (normalized == old) return false;
+        if (!EndsSentence(raw) &&
+            (old.StartsWith(normalized + " ", StringComparison.Ordinal) ||
+             old.EndsWith(" " + normalized, StringComparison.Ordinal))) return false;
+        return true;
+    }
 
     /// <param name="signature">Karenin bölge izi (<see cref="RegionCropper.Signature"/>); verilmezse boş okuma hep kalkma sayılır.</param>
     /// <param name="box">Okunan yazının bölgedeki yeri (bölgenin kenarlarına oranla).</param>
@@ -159,6 +172,7 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         // location/visibility baseline. In particular, cached emptiness must
         // not clear a subtitle as if OCR had independently missed it again.
         if (AdaptiveProgressiveText && !freshObservation) return StabilizerAction.None;
+        pendingEvidence = false;
         // 3 karakterden kısa okumalar (gürültü, tek simge) boş kare sayılır.
         if (text.Length < 3 && !(AdaptiveProgressiveText && IsShortSpeech(rawText)))
         {
@@ -168,11 +182,13 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
             candidateCount = 0;
             emptySince ??= time;
             if (sent.Length == 0) return StabilizerAction.None;
+            pendingEvidence = AdaptiveProgressiveText;
             // Satırın yeri son okunduğu kareden beri değişmediyse yazı tanıma kaçırmıştır; kalkma sayılmaz.
             if (goneSince is null && !LooksUnchanged(signature)) goneSince = time;
             if ((goneSince is { } gone && time - gone >= clearAfterMs) || time - emptySince >= maxUnchangedHoldMs)
             {
                 LeaveScreen(time);
+                pendingEvidence = false;
                 return StabilizerAction.Clear;
             }
             return StabilizerAction.None;
@@ -220,14 +236,17 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         // Fuzzy equality alone must not permanently swallow a genuinely
         // different clean sentence (e.g. "I can go." vs "I can't go.").
         // A conflicting near-match requires independent fresh confirmation.
-        bool cleanConflict = AdaptiveProgressiveText && sentRaw.Length > 0 &&
-            text != TextMatch.Normalize(sentRaw) && EndsSentence(rawText) &&
-            EndsSentence(sentRaw) && LooksClean(rawText) && !garbled;
+        bool cleanConflict = IsCleanConflict(rawText, text, garbled);
+        if (cleanConflict && !extendsSent &&
+            (IsSame(text, sent) || TextMatch.IsWorseReread(rawText, sentRaw)))
+            ready &= candidateCount >= stableFrames;
         if (!extendsSent && IsSame(text, sent))
         {
             if (!cleanConflict || candidateCount < stableFrames || !freshObservation)
             {
-                Remember(signature, box);
+                pendingEvidence = cleanConflict;
+                // An unresolved conflicting read is not a new visibility baseline.
+                if (!cleanConflict) Remember(signature, box);
                 return StabilizerAction.None;
             }
         }
@@ -240,13 +259,14 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
         }
         if (!ready)
         {
+            pendingEvidence = AdaptiveProgressiveText;
             if (garbled) garbledPending = rawText.Trim();
             // Corroborated new text is evidence that the previous subtitle no
             // longer owns the display. Translation readiness is a separate
             // decision; do not keep old work alive until the new line settles.
             if (AdaptiveProgressiveText && sentRaw.Length > 0 && freshObservation &&
                 candidateCount >= stableFrames && !garbled && LooksClean(rawText) &&
-                (extendsSent || !TextMatch.IsWorseReread(rawText, sentRaw)))
+                (extendsSent || cleanConflict || !TextMatch.IsWorseReread(rawText, sentRaw)))
             {
                 LeaveScreen(time);
                 return StabilizerAction.Retire;
@@ -276,7 +296,12 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
             return StabilizerAction.Restore(back.Raw);
         }
         // Çevirisi az önce başarısız olan satır her karede yeniden istenmez.
-        if (forgotten.Length > 0 && time < retryAt && IsSame(text, forgotten)) return StabilizerAction.None;
+        if (forgotten.Length > 0 && time < retryAt &&
+            (AdaptiveProgressiveText ? text == TextMatch.Normalize(forgotten) : IsSame(text, forgotten)))
+        {
+            pendingEvidence = AdaptiveProgressiveText;
+            return StabilizerAction.None;
+        }
 
         LeaveScreen(time);
         forgotten = "";
@@ -334,6 +359,7 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
     /// </summary>
     public void ForgetSent()
     {
+        pendingEvidence = false;
         if (sent.Length > 0) forgotten = sent;
         retryAt = now() + RetryAfterMs;
         sent = "";
@@ -347,6 +373,7 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
 
     public StabilizerAction Reset()
     {
+        pendingEvidence = false;
         candidate = "";
         candidateRaw = "";
         candidateCount = 0;

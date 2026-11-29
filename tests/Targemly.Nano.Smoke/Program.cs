@@ -833,6 +833,23 @@ Check(shortSpeech.Feed("No.").Kind == StabilizerKind.Translate, "Two-letter spok
 Check(shortSpeech.Feed("Ok!").Kind == StabilizerKind.Translate, "Short spoken reply is not blank");
 Check(shortSpeech.Feed("X").Kind == StabilizerKind.None, "Isolated noise still treated as empty");
 
+// Clean unpunctuated conflicts cannot be suppressed forever as a fuzzy
+// reread. They still need independent evidence and the existing quiet rule.
+long nearClock = 0;
+var nearStable = new SubtitleStabilizer(clock: () => nearClock) { AdaptiveProgressiveText = true };
+nearStable.Feed("I can stay here");
+nearClock = SubtitleStabilizer.UnfinishedQuietMs;
+Check(nearStable.Feed("I can stay here").Kind == StabilizerKind.Translate, "Initial unpunctuated caption");
+nearClock += 100;
+Check(nearStable.Feed("I can't stay here").Kind == StabilizerKind.None && nearStable.HasPendingCandidate, "Unpunctuated conflict pending");
+nearClock += SubtitleStabilizer.UnfinishedQuietMs;
+Check(nearStable.Feed("I can't stay here").Kind == StabilizerKind.Translate, "Confirmed unpunctuated negation not swallowed");
+nearStable.Reset();
+nearStable.Feed("It's the remote to my dad's TV.");
+Check(nearStable.Feed("It's the remote to my dad's T").Kind == StabilizerKind.None && !nearStable.HasPendingCandidate, "Ignored clipped read does not indefinitely hold completed result");
+Check(LiveDialogueQuality.IsRecoverable("We should keep a look-out", word => word is "We" or "should" or "keep" or "a", allowUnpunctuated: true), "Readable unpunctuated dialogue can survive spellcheck");
+Check(!LiveDialogueQuality.IsRecoverable("We should keep a look-out", word => word is "We" or "should" or "keep" or "a"), "Legacy punctuation gate preserved");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

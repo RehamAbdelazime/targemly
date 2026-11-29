@@ -10,12 +10,12 @@ namespace Targemly.Core;
 /// </summary>
 public static class LiveDialogueQuality
 {
-    public static bool IsRecoverable(string text, Func<string, bool>? isWord)
+    public static bool IsRecoverable(string text, Func<string, bool>? isWord, bool allowUnpunctuated = false)
     {
         if (isWord is null || string.IsNullOrWhiteSpace(text)) return false;
         var value = text.Trim();
         if (value.Length < 9 || value.Length > 350) return false;
-        if (!(SubtitleStabilizer.EndsSentence(value) || value.EndsWith(",", StringComparison.Ordinal))) return false;
+        if (!allowUnpunctuated && !(SubtitleStabilizer.EndsSentence(value) || value.EndsWith(",", StringComparison.Ordinal))) return false;
         var tokens = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (tokens.Length is < 3 or > 50) return false;
         var words = tokens.Select(token => token.Trim('"', '\'', '.', ',', ';', ':', '!', '?', '…', '“', '”', '(', ')', '’'))
