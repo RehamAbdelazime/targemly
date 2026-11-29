@@ -788,7 +788,7 @@ for (int iteration = 0; iteration < 50; iteration++)
     await Task.WhenAll(Task.Run(heldLease.Dispose), Task.Run(raceCancellation.Cancel));
     try { (await racing.WaitAsync(TimeSpan.FromSeconds(5))).Dispose(); }
     catch (OperationCanceledException) { }
-    using var recovered = await admission.EnterAsync(InferenceWorkKind.Manual).WaitAsync(TimeSpan.FromSeconds(5));
+    using var recoveredAdmission = await admission.EnterAsync(InferenceWorkKind.Manual).WaitAsync(TimeSpan.FromSeconds(5));
     Check(admission.WaitingCount == 0, "Grant/cancellation race cannot leak lease");
 }
 
