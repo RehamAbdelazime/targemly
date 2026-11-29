@@ -147,6 +147,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         public bool Superseded { get; set; }
         /// <summary>Satırın okunduğu kare (ölçümler için).</summary>
         public ReadInfo Read { get; init; }
+        public long QueuedAt { get; init; }
     }
 
     /// <summary>Süren ve sırada bekleyen istekler.</summary>
@@ -275,6 +276,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 ReadPlan plan;
                 lock (gate)
                 {
+                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured);
                     plan = schedule.Plan(signature);
                     if (plan.Reuse) return (lastReading, lastReadMs, signature, false, lastReadCapturedAt);
                 }
@@ -284,6 +286,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 var readMs = (int)Math.Clamp(now() - readStarted, 0, int.MaxValue);
                 lock (gate)
                 {
+                    // A late OCR completion must never repopulate a reset session's cache.
+                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured);
                     schedule.Record(read.Text);
                     lastReading = read;
                     lastReadMs = readMs;
@@ -295,7 +299,11 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             {
                 // An OCR exception is not evidence that the subtitle disappeared.
                 // Force a fresh read on the next frame (do not reuse the old signature).
-                lock (gate) schedule.Reset();
+                lock (gate)
+                {
+                    if (session != startedSession) return (Reading.Empty, (int?)null, signature, true, captured);
+                    schedule.Reset();
+                }
                 var cause = error is AggregateException aggregate ? aggregate.Flatten().InnerExceptions.FirstOrDefault() ?? error : error.GetBaseException();
                 Write($"OCR frame error: {error.GetType().Name}; cause={cause.GetType().Name}; HRESULT=0x{cause.HResult:X8}; {SubtitleLog.Excerpt(cause.Message, 180)} (previous subtitle retained, next OCR forced)");
                 return (Reading.Empty, (int?)null, signature, true, captured);
@@ -335,6 +343,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         Action? flushed = null;
         lock (gate)
         {
+            if (session != startedSession) return;
             if (!sawText && reading.Text.Trim().Length > 0)
             {
                 sawText = true;
@@ -705,7 +714,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             Write($"çöp: {SubtitleLog.Excerpt(source)} okunamadı, çevrilmedi");
             return null;
         }
-        var request = new Request(++lastRequested, source, box, session) { Read = read ?? currentRead ?? new ReadInfo(now(), null, null) };
+        var request = new Request(++lastRequested, source, box, session) { Read = read ?? currentRead ?? new ReadInfo(now(), null, null), QueuedAt = now() };
         lineOnScreen = request.Number;
         lastSent = (source, ReadingScore(source), now());
         if (PackLookup?.Invoke(source) is { } packed) return ShowPacked(request, packed);
@@ -901,6 +910,14 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                     waiting.Any(later => later.Number > w.Number && SameLineRead(later.Source, w.Source))).ToList();
                 foreach (var old in superseded) Write(old, "atıldı: ekrandan kalktı, aynı satırın yeni okuması geldi");
                 waiting.RemoveAll(superseded.Contains);
+                // The strict live display gate would discard these results anyway.
+                // Do not spend an inference slot on requests already known to be off-screen.
+                if (synchronizeWithVisibleText && PreferCurrentSubtitle)
+                {
+                    foreach (var stale in waiting.Where(w => w.Number != lineOnScreen))
+                        Write(stale, "skipped before inference: no longer the current visible subtitle");
+                    waiting.RemoveAll(w => w.Number != lineOnScreen);
+                }
                 var next = waiting.Count > 0 ? waiting[0] : null;
                 if (next is not null) waiting.RemoveAt(0);
                 inFlight = next;
@@ -1015,6 +1032,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             metrics = LineMetrics.Measure(read.CapturedAt, read.OcrMs, (started, finished), now(), read.Confidence, LineOrigin.Engine);
             LastMetrics = metrics;
             Write(request, Timing(metrics));
+            Write(request, $"latency breakdown: capture-to-queue={Math.Max(0, request.QueuedAt - read.CapturedAt)} ms; queue={Math.Max(0, started - request.QueuedAt)} ms; translation={Math.Max(0, finished - started)} ms; result-to-dispatch={Math.Max(0, now() - finished)} ms; OBS paint not measured");
         }
         MetricsReady?.Invoke(metrics);
         PairShown?.Invoke(source, translated);

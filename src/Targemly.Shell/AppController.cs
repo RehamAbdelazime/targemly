@@ -497,14 +497,16 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             var ms = RegionTranslation.DisplayMilliseconds(translation);
             post(() =>
             {
+                if (!ReferenceEquals(pipeline, built)) return;
                 LastSource = source;
                 LastTranslation = translation;
-                AddToHistory(source, translation, origin);
                 if (box is not null) lastSubtitleBox = box;
                 var targetBox = box ?? lastSubtitleBox ?? (ActiveRegion is { } r
                     ? new TextBox(r.Left, r.Top, r.Right, r.Bottom)
                     : null);
                 LiveSubtitleShown?.Invoke(translation, ms, targetBox);
+                // History persistence/list rebuilding is not a prerequisite for overlay dispatch.
+                AddToHistory(source, translation, origin);
             });
         };
         // Model bu arada inmiş olabilir; her çeviri sonucu durumu günceller.
@@ -593,6 +595,8 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
 
     private async void HandleFrame(Frame frame)
     {
+        // Timestamp source delivery before preview/zone work. Acquisition and OBS paint remain outside this measurement.
+        var deliveredAt = Environment.TickCount64;
         // Preview is not the video pipeline: cap WPF notifications/copies to 5 FPS.
         // OCR and source scanning continue on every captured frame. Ignore any
         // queued update from a stopped/restarted session.
@@ -622,7 +626,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         if (entry.Kind != FrameGate.EntryKind.Enter) return;
         try
         {
-            await current.ProcessAsync(frame, ActiveRegion);
+            await current.ProcessAsync(frame, ActiveRegion, deliveredAt);
         }
         catch (Exception error)
         {
