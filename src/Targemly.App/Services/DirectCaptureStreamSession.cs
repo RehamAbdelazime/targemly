@@ -32,12 +32,15 @@ public sealed class DirectCaptureStreamSession(string deviceId, CapturePerforman
     private int minFrameSpacingMs = 1000 / CapturePerformancePolicy.Rates(performance).ActiveFps;
     private int callbackBusy;
     private int consecutiveFrameErrors;
+    private int lifecycleGeneration;
+    private bool disposed;
 
     public void Start()
     {
         lock (lifecycle)
         {
-            if (captureTask is { IsCompleted: false }) return;
+            if (disposed || captureTask is { IsCompleted: false }) return;
+            lifecycleGeneration++;
             stopSource?.Dispose();
             stopSource = new CancellationTokenSource();
             var token = stopSource.Token;
@@ -56,6 +59,8 @@ public sealed class DirectCaptureStreamSession(string deviceId, CapturePerforman
         MediaFrameReader? reader = null;
         bool opened = false;
         bool acquired = false;
+        // Bind the callback to its own run, never to a replacement stopSource.
+        void HandleFrame(MediaFrameReader sender, MediaFrameArrivedEventArgs args) => OnFrameArrived(sender, token);
         try
         {
             // A previous session may still be releasing the same UVC device after a switch.
@@ -81,11 +86,12 @@ public sealed class DirectCaptureStreamSession(string deviceId, CapturePerforman
             // Request an RGB-compatible output: OCR expects BGRA (not MJPEG/YUY2).
             reader = await capture.CreateFrameReaderAsync(source, MediaEncodingSubtypes.Bgra8);
             reader.AcquisitionMode = MediaFrameReaderAcquisitionMode.Realtime;
-            reader.FrameArrived += OnFrameArrived;
+            reader.FrameArrived += HandleFrame;
             if (await reader.StartAsync() != MediaFrameReaderStartStatus.Success)
                 throw new InvalidOperationException("Windows could not start this capture device. Close any application with exclusive camera access.");
 
             opened = true;
+            token.ThrowIfCancellationRequested();
             StateChanged?.Invoke(SessionState.Streaming);
             await Task.Delay(Timeout.Infinite, token);
         }
@@ -104,7 +110,7 @@ public sealed class DirectCaptureStreamSession(string deviceId, CapturePerforman
                 {
                     try
                     {
-                        reader.FrameArrived -= OnFrameArrived;
+                        reader.FrameArrived -= HandleFrame;
                         if (opened) await reader.StopAsync();
                     }
                     catch (Exception error)
@@ -122,9 +128,8 @@ public sealed class DirectCaptureStreamSession(string deviceId, CapturePerforman
         }
     }
 
-    private void OnFrameArrived(MediaFrameReader sender, MediaFrameArrivedEventArgs args)
+    private void OnFrameArrived(MediaFrameReader sender, CancellationToken token)
     {
-        var token = stopSource?.Token ?? new CancellationToken(true);
         if (token.IsCancellationRequested) return;
         // Skip surplus device frames BEFORE copying pixels or engaging OCR.
         var now = Stopwatch.GetTimestamp();
@@ -172,11 +177,15 @@ public sealed class DirectCaptureStreamSession(string deviceId, CapturePerforman
         catch (Exception ex)
         {
             // Surface persistent conversion/driver errors instead of silently hanging on a blank preview.
-            if (Interlocked.Increment(ref consecutiveFrameErrors) == 10)
+            if (!token.IsCancellationRequested && Interlocked.Increment(ref consecutiveFrameErrors) == 10)
             {
-                StateChanged?.Invoke(SessionState.Disconnected(DisconnectKind.Other,
-                    $"Capture device frames could not be read: {ex.Message}"));
-                stopSource?.Cancel();
+                lock (lifecycle)
+                {
+                    if (disposed || stopSource is null || stopSource.Token != token || token.IsCancellationRequested) return;
+                    StateChanged?.Invoke(SessionState.Disconnected(DisconnectKind.Other,
+                        $"Capture device frames could not be read: {ex.Message}"));
+                    stopSource.Cancel();
+                }
             }
         }
         finally { Volatile.Write(ref callbackBusy, 0); }
@@ -186,17 +195,55 @@ public sealed class DirectCaptureStreamSession(string deviceId, CapturePerforman
     {
         lock (lifecycle)
         {
+            // Even a second Stop must invalidate a reconnect waiting for native shutdown.
+            lifecycleGeneration++;
             if (stopSource is null || stopSource.IsCancellationRequested) return;
             stopSource.Cancel();
             StateChanged?.Invoke(SessionState.Disconnected(DisconnectKind.Stopped));
         }
     }
-    public void ReconnectNow() { Stop(); _ = ReconnectAsync(); }
-    private async Task ReconnectAsync()
+
+    public void ReconnectNow()
     {
-        var old = captureTask;
-        if (old != null) try { await old; } catch { }
-        Start();
+        lock (lifecycle)
+        {
+            if (disposed) return;
+            Stop();
+            _ = ReconnectAsync(captureTask, lifecycleGeneration);
+        }
     }
-    public void Dispose() => Stop();
+
+    private async Task ReconnectAsync(Task? old, int generation)
+    {
+        if (old is not null)
+        {
+            try { await old.ConfigureAwait(false); }
+            catch (Exception error) { SubtitleLog.Write("Capture reconnect cleanup failed: " + error.GetType().Name); }
+        }
+        lock (lifecycle)
+        {
+            if (!disposed && generation == lifecycleGeneration) Start();
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (lifecycle)
+        {
+            if (disposed) return;
+            disposed = true;
+            Stop();
+            var source = stopSource;
+            stopSource = null;
+            if (source is null) return;
+            if (captureTask is { IsCompleted: false } running)
+                _ = running.ContinueWith(t => { _ = t.Exception; source.Dispose(); },
+                    CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            else
+            {
+                _ = captureTask?.Exception;
+                source.Dispose();
+            }
+        }
+    }
 }
