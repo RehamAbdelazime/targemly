@@ -26,14 +26,6 @@ Copy-Item -LiteralPath $Runtime -Destination (Join-Path $nano "runtime") -Recurs
 Copy-Item -LiteralPath $Model -Destination (Join-Path $nano "model.gguf")
 if ((Get-FileHash (Join-Path $nano "model.gguf") -Algorithm SHA256).Hash -ne "E12058621C3BF274A6EB7C9A67B9CAE8A7F33C9C1122BE3ED9FC6FA6EB2334A0") { throw "Model copy failed checksum" }
 Set-Content -LiteralPath (Join-Path $OutputPath "portable.flag") -Value "Nano Alpha isolated settings" -Encoding ascii
-$launcher = @"
-@echo off
-setlocal
-set "TARGEMLY_NANO=1"
-set "TARGEMLY_NANO_DEVICE=$Device"
-cd /d "%~dp0"
-start "" "%~dp0Targemly.exe"
-"@
-Set-Content -LiteralPath (Join-Path $OutputPath "Start-Nano.cmd") -Value $launcher -Encoding ascii
+Set-Content -LiteralPath (Join-Path $nano "device.txt") -Value $Device -Encoding ascii
 Write-Host "Alpha folder: $OutputPath"
-Write-Host "Close the old Targemly instance, then launch Start-Nano.cmd. Copy this entire folder to the streaming PC."
+Write-Host "Close the old Targemly instance, then launch Targemly.exe and select Nano Local (default). Copy this entire folder to the streaming PC."

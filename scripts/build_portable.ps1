@@ -1,3 +1,8 @@
+param(
+    [string]$NanoModel = "$env:USERPROFILE\Downloads\Targemly-Nano-Export-Test\Nano-Models\Targemly-Nano-V1-epoch-02-Q4_K_M.gguf",
+    [string]$NanoRuntime = "$env:LOCALAPPDATA\Targemly-Nano-Lab\runtime-vulkan",
+    [switch]$RequireNano
+)
 # Resolve the project folder from this script's own location.
 # Never pass a CMD path ending with \ before a closing quote as a command-line
 # argument: Windows PowerShell can receive an embedded double quote and throw
@@ -37,7 +42,12 @@ try {
     # Delete previous distributions FIRST; a failed build must not leave a stale ZIP
     # that looks like the new version.
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
-    if (Test-Path -LiteralPath $portable) { Remove-Item -LiteralPath $portable -Recurse -Force }
+    if (Test-Path -LiteralPath $portable) {
+        # The portable folder can contain live settings, keys and history. Never delete a user's previous run.
+        $backup = Join-Path $dist ($portableName + '-previous-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
+        Move-Item -LiteralPath $portable -Destination $backup
+        Write-Host "Previous portable folder preserved: $backup"
+    }
     if (Test-Path -LiteralPath $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
 
     Write-Host '[2/4] Restoring only the application dependencies...'
@@ -73,6 +83,24 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $portable 'README.md')
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $portable 'LICENSE')
     Copy-Item -LiteralPath (Join-Path $root 'NOTICE') -Destination (Join-Path $portable 'NOTICE')
+    # Bundle existing local assets on developer builds. CI has no local weights.
+    $nanoExe = Join-Path $NanoRuntime 'llama-server.exe'
+    if ((Test-Path -LiteralPath $NanoModel -PathType Leaf) -and (Test-Path -LiteralPath $nanoExe -PathType Leaf)) {
+        Write-Host 'Bundling Nano Local V1 Epoch 2 from existing files...'
+        $expectedNanoHash = 'E12058621C3BF274A6EB7C9A67B9CAE8A7F33C9C1122BE3ED9FC6FA6EB2334A0'
+        if ((Get-FileHash -LiteralPath $NanoModel -Algorithm SHA256).Hash -ne $expectedNanoHash) { throw 'Nano model SHA256 does not match the verified baseline.' }
+        $nanoDir = Join-Path $portable 'nano'
+        New-Item -ItemType Directory -Path $nanoDir | Out-Null
+        Copy-Item -LiteralPath $NanoRuntime -Destination (Join-Path $nanoDir 'runtime') -Recurse
+        Copy-Item -LiteralPath $NanoModel -Destination (Join-Path $nanoDir 'model.gguf')
+        if ((Get-FileHash -LiteralPath (Join-Path $nanoDir 'model.gguf') -Algorithm SHA256).Hash -ne $expectedNanoHash) { throw 'Nano model copy failed checksum.' }
+        Set-Content -LiteralPath (Join-Path $nanoDir 'device.txt') -Value 'Vulkan0' -Encoding ascii
+        Write-Host 'Nano Local installed in portable build.' -ForegroundColor Green
+    } elseif ($RequireNano) {
+        throw "Nano assets missing. Model: $NanoModel ; Runtime: $nanoExe"
+    } else {
+        Write-Warning 'Nano assets not found at default paths. Use Translation > Install from existing files in the app. No cloud fallback.'
+    }
     # Refuse accidental old-product binaries or debug symbols in a release.
     if (Test-Path (Join-Path $portable 'GameTranslatorArabicLite.exe')) { throw 'Old product binary found in Targemly release.' }
     Compress-Archive -LiteralPath $portable -DestinationPath $zip -CompressionLevel Optimal -Force
@@ -81,7 +109,7 @@ try {
     Write-Host 'SUCCESS: Portable app is ready.' -ForegroundColor Green
     Write-Host "Portable folder: $portable"
     Write-Host "Portable ZIP:    $zip"
-    Write-Host 'Unzip the archive, then run Targemly.exe.'
+    Write-Host 'Unzip the archive, then run Targemly.exe. Nano Local is selected by default.'
     Write-Host 'NOTE: This script builds the app. Unit tests and real OBS/OCR validation are separate.'
     $success = $true
 }
