@@ -50,7 +50,7 @@ public sealed class LiveServices : IAppServices
         var result = await AiTranslator.TestAsync(AiProvider.Gemini, key, model: null);
         return new OnlineKeyCheck(result.State);
     }
-    public string? HistoryFile { get; } = Path.Combine(AppPaths.Data, "history.json");
+    public string? HistoryFile { get; init; } = Path.Combine(AppPaths.Data, "history.json");
     public static Func<IStreamSession>? ReplayStream { get; set; }
     public IStreamSession MakeStream(UserSettings settings)
     {

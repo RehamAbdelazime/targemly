@@ -259,7 +259,6 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         SubtitlesPaused = pause;
         if (pause)
         {
-            frameGate.Reset();
             pipeline?.Reset();
             server.Clear();
             liveZones?.Dispose();
@@ -660,7 +659,6 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         if (state.Phase == SessionPhase.Disconnected)
         {
             InvalidateManualWork();
-            frameGate.Reset();
             pipeline?.Reset();
             server.Clear();
             liveZones?.Dispose();

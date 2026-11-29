@@ -29,7 +29,7 @@ public static class Replay
                 return at >= 0 && at + 1 < args.Length ? args[at + 1] : fallback;
             }
             var number = System.Globalization.CultureInfo.InvariantCulture;
-            return new Options(args[1], Value("--ffmpeg", "ffmpeg"), Value("--log", Path.ChangeExtension(args[1], ".log")),
+            return new Options(args[1], Value("--ffmpeg", "ffmpeg"), Value("--log", Path.ChangeExtension(args[1], ".replay.log")),
                 double.Parse(Value("--ss", "0"), number), double.Parse(Value("--t", "0"), number));
         }
     }
@@ -37,29 +37,74 @@ public static class Replay
     public static void Run(Application app, Options options)
     {
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        SubtitleLog.Enable(options.Log);
-        SubtitleLog.Write($"replay: {Path.GetFileName(options.Video)} başlangıç={options.Start:0} sn süre={options.Length:0} sn");
+        // A replay must never append diagnostic text to the input video or a
+        // production subtitle history/log. Use a separate output location.
+        var logPath = Path.GetFullPath(options.Log);
+        if (string.Equals(logPath, Path.GetFullPath(options.Video), StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(logPath, Path.GetFullPath(SubtitleLog.DefaultPath), StringComparison.OrdinalIgnoreCase))
+        {
+            app.Shutdown(2);
+            return;
+        }
+        SubtitleLog.Enable(logPath);
+        SubtitleLog.Write($"replay start: engine=NanoLocal; video={Path.GetFileName(options.Video)}; start={options.Start:0.###}; length={options.Length:0.###}; clock={Environment.TickCount64}");
         var session = new VideoStreamSession(options);
         LiveServices.ReplayStream = () => session;
-        var controller = new AppController(new LiveServices(), new MemoryStore(), new MemorySettings(), new NoSleepGuard(),
-            Localizer.Current, action => app.Dispatcher.BeginInvoke(action));
-        session.Ended += () => app.Dispatcher.BeginInvoke(async () =>
+        var controller = new AppController(new LiveServices { HistoryFile = null }, new MemoryStore(), new MemorySettings(), new NoSleepGuard(),
+            Localizer.Current, action => app.Dispatcher.BeginInvoke(action)) { TraceLiveObservations = true };
+        var settings = controller.Settings;
+        SubtitleLog.Write($"replay settings: autoRegion={settings.AutoRegion}; region={settings.Region}; source={settings.SourceLanguage}; target={settings.TargetLanguage}; capture={settings.CapturePerformance}");
+        var ended = false;
+        async Task FinishAsync(int exitCode)
         {
-            // Bekleyen satırların çevirisi gelsin.
-            await Task.Delay(4000);
-            controller.Stop();
-            SubtitleLog.Write("replay: bitti");
-            SubtitleLog.Flush();
-            app.Shutdown();
-        });
-        _ = StartAsync(controller);
+            if (ended) return;
+            ended = true;
+            try
+            {
+                if (exitCode == 0)
+                    await controller.WaitForReplayDrainAsync().WaitAsync(TimeSpan.FromMilliseconds(FrameGate.DefaultStuckAfterMs));
+            }
+            catch (TimeoutException)
+            {
+                SubtitleLog.Write("replay failed: drain watchdog expired");
+                exitCode = 1;
+            }
+            finally
+            {
+                try { controller.Dispose(); }
+                catch (Exception error)
+                {
+                    SubtitleLog.Write($"replay cleanup failed: {error.GetType().Name}");
+                    exitCode = 1;
+                }
+                LiveServices.ReplayStream = null;
+                SubtitleLog.Write($"replay end: exit={exitCode}; clock={Environment.TickCount64}");
+                SubtitleLog.Flush();
+                app.Shutdown(exitCode);
+            }
+        }
+        session.Ended += () => app.Dispatcher.BeginInvoke(new Action(() => _ = FinishAsync(session.ExitCode)));
+        _ = StartAsync(controller, FinishAsync);
     }
 
-    private static async Task StartAsync(AppController controller)
+    private static async Task StartAsync(AppController controller, Func<int, Task> finish)
     {
-        await controller.StartAsync();
-        // OBS altyazı katmanını açacak araç bu adrese bağlanır (8787 kurulu uygulamadaysa başka bir port olur).
-        SubtitleLog.Write($"replay: sunucu http://127.0.0.1:{controller.ServerPort}");
+        try
+        {
+            await controller.StartAsync();
+            if (!controller.IsRunning || controller.OcrMissing || controller.TranslatorStatus != TranslatorStatus.Ready)
+            {
+                SubtitleLog.Write($"replay startup failed: running={controller.IsRunning}; OCR missing={controller.OcrMissing}; engine={controller.TranslatorStatus}");
+                await finish(1);
+                return;
+            }
+            SubtitleLog.Write($"replay: server http://127.0.0.1:{controller.ServerPort}");
+        }
+        catch (Exception error)
+        {
+            SubtitleLog.Write($"replay startup failed: {error.GetType().Name}");
+            await finish(1);
+        }
     }
 
     private sealed class MemoryStore : IAppStore
@@ -74,7 +119,14 @@ public static class Replay
     {
         // Altyazı görünümü (yerleşim, boy, zemin) kullanıcınınkiyle aynı olsun diye ayar dosyasından okunur; dosyaya
         // hiçbir şey yazılmaz.
-        private UserSettings settings = new() { Engine = TranslationEngine.Gemini, TranslationEngineChosen = true, VideoSource = VideoSourceType.DesktopScreen, AutoRegion = true, Style = new FileSettingsStore().Load().Style };
+        // Preserve the actual crop, automatic-region mode, style and live-zone
+        // configuration. Force Nano and keep all changes in memory.
+        private UserSettings settings = new FileSettingsStore().Load() with
+        {
+            Engine = TranslationEngine.NanoLocal,
+            TranslationEngineChosen = true,
+            VideoSource = VideoSourceType.DesktopScreen
+        };
         public UserSettings Load() => settings;
         public void Save(UserSettings value) => settings = value;
     }
@@ -93,6 +145,7 @@ public static class Replay
         public event Action<SessionState>? StateChanged;
         public event Action? Ended;
         private Process? process;
+        public int ExitCode { get; private set; } = 1;
 
         public void Start()
         {
@@ -142,15 +195,20 @@ public static class Replay
                     }
                     if (read < size) break;
                     if (count == 0) StateChanged?.Invoke(SessionState.Streaming);
-                    // Günlükteki saatle videonun saniyesi eşlensin diye on saniyede bir işaret.
-                    if (count % (Fps * 10) == 0) SubtitleLog.Write($"replay: t={options.Start + ((double)count / Fps):0}");
+                    // Correlate each delivered frame with the pipeline monotonic
+                    // observation clock, not only a coarse wall-clock marker.
+                    SubtitleLog.Write($"replay frame: index={count}; media={options.Start + ((double)count / Fps):0.000}; capture={Environment.TickCount64}");
                     count++;
                     FrameReceived?.Invoke(new Frame(pixels, Width, Height, Width * 4));
                 }
+                process!.WaitForExit();
+                ExitCode = process.ExitCode;
+                SubtitleLog.Write($"replay decode end: frames={count}; exit={ExitCode}");
+                if (count == 0) ExitCode = 1;
             }
             catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException)
             {
-                // ffmpeg kapandı.
+                SubtitleLog.Write($"replay decode failed: {error.GetType().Name}");
             }
             Ended?.Invoke();
         }
