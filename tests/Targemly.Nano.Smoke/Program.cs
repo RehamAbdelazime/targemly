@@ -363,6 +363,37 @@ recall.Remember(4, "Another line", "سطر تاني", 3);
 Check(recall.Find("Already translated") is null, "Recall evicts oldest pair at capacity");
 recall.Clear();
 Check(recall.Find("Anna: Hello.") is null, "Recall clears on session reset");
+var modelDirectory = Path.Combine(Path.GetTempPath(), "targemly-model-audit-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(modelDirectory);
+try
+{
+    byte[] expected = [1, 2, 3, 4];
+    var modelFile = new ModelFile("test.onnx", new Uri("https://example.invalid/model"), expected.Length,
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(expected)));
+    var modelPath = Path.Combine(modelDirectory, modelFile.Name);
+    File.WriteAllBytes(modelPath, new byte[expected.Length]);
+    bool badHash = false;
+    try { ModelStore.VerifyFile(modelPath, modelFile); } catch (InvalidDataException) { badHash = true; }
+    Check(badHash, "Same-size corrupted model rejected");
+    foreach (var name in new[] { "../outside.onnx", "nested/../../outside.onnx", Path.GetFullPath(modelPath) })
+    {
+        bool rejected = false;
+        try { _ = new ModelStore(modelDirectory, [modelFile with { Name = name }]); }
+        catch (ArgumentException) { rejected = true; }
+        Check(rejected, "Model manifest rejects escaping path");
+    }
+    using var transport = new HttpClient(new AuditModelTransport(expected));
+    var store = new ModelStore(modelDirectory, [modelFile], transport);
+    await store.DownloadAsync(null, CancellationToken.None);
+    Check(File.ReadAllBytes(modelPath).SequenceEqual(expected), "Download repairs same-size corrupted file");
+    File.Delete(modelPath);
+    using var oversized = new HttpClient(new AuditModelTransport([1, 2, 3, 4, 5]));
+    bool rejectedSize = false;
+    try { await new ModelStore(modelDirectory, [modelFile], oversized).DownloadAsync(null, CancellationToken.None); }
+    catch (InvalidDataException) { rejectedSize = true; }
+    Check(rejectedSize && !File.Exists(modelPath), "Oversized response cannot be installed");
+}
+finally { Directory.Delete(modelDirectory, recursive: true); }
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader
@@ -420,4 +451,10 @@ sealed class BlockingAuditReader : ITextReader
         Release.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
         return "Hello there.";
     }
+}
+
+sealed class AuditModelTransport(byte[] bytes) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(bytes), RequestMessage = request });
 }

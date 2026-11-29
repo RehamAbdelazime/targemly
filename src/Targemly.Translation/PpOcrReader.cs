@@ -61,6 +61,8 @@ public sealed class PpOcrReader : ITextReader, IDisposable
     /// <param name="language">Oyunun dili; "en" ise ve dosyası varsa İngilizce tanıma modeli de yüklenir.</param>
     public PpOcrReader(string modelDirectory, string language = "")
     {
+        foreach (var file in Files)
+            ModelStore.VerifyFile(Path.Combine(modelDirectory, file.Name), file);
         using var options = new SessionOptions
         {
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
@@ -88,12 +90,13 @@ public sealed class PpOcrReader : ITextReader, IDisposable
         if (!HasEnglish(modelDirectory, language)) return;
         try
         {
+            ModelStore.VerifyFile(Path.Combine(modelDirectory, EnglishFile.Name), EnglishFile);
             english = new InferenceSession(Path.Combine(modelDirectory, EnglishRecognizerFile), options);
             englishInput = english.InputNames[0];
             englishOutputs = [english.OutputNames[0]];
             englishAlphabet = PpOcr.Alphabet(english.ModelMetadata.CustomMetadataMap["character"]);
         }
-        catch (Exception error) when (error is OnnxRuntimeException or KeyNotFoundException or IOException)
+        catch (Exception error) when (error is OnnxRuntimeException or KeyNotFoundException or IOException or UnauthorizedAccessException)
         {
             // Ek model açılamazsa genel modelle devam edilir.
             english?.Dispose();

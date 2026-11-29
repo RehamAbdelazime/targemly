@@ -30,8 +30,16 @@ public sealed class ModelStore
 
     public ModelStore(string installDirectory, IReadOnlyList<ModelFile> files, HttpClient? httpClient = null)
     {
-        InstallDirectory = installDirectory;
-        Files = files;
+        InstallDirectory = Path.GetFullPath(installDirectory);
+        Files = files.ToArray();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in Files)
+        {
+            if (!names.Add(PathOf(file.Name)) || file.Size <= 0 ||
+                file.Url.Scheme != Uri.UriSchemeHttps || file.Sha256.Length != 64 ||
+                !file.Sha256.All(Uri.IsHexDigit))
+                throw new ArgumentException("Invalid model manifest.", nameof(files));
+        }
         _http = httpClient ?? SharedClient.Value;
     }
 
@@ -42,7 +50,32 @@ public sealed class ModelStore
     /// <summary>Tüm dosyalar asıl adlarıyla ve doğru boyutta duruyorsa kurulu.</summary>
     public bool IsInstalled => Files.All(IsFileInstalled);
 
-    public string PathOf(string fileName) => Path.Combine(InstallDirectory, fileName);
+    public string PathOf(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) || Path.IsPathRooted(fileName) ||
+            fileName.Contains(':') || fileName.Split('/', '\\').Any(part => part is "." or ".."))
+            throw new ArgumentException("Invalid model file name.", nameof(fileName));
+        var path = Path.GetFullPath(Path.Combine(InstallDirectory, fileName));
+        var root = Path.TrimEndingDirectorySeparator(InstallDirectory) + Path.DirectorySeparatorChar;
+        if (!path.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new ArgumentException("Model path escapes installation directory.", nameof(fileName));
+        return path;
+    }
+
+    public static void VerifyFile(string path, ModelFile file)
+    {
+        using var stream = File.OpenRead(path);
+        if (stream.Length != file.Size ||
+            !string.Equals(Convert.ToHexString(SHA256.HashData(stream)), file.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Model integrity check failed: " + file.Name);
+    }
+
+    private bool IsVerified(ModelFile file)
+    {
+        if (!IsFileInstalled(file)) return false;
+        try { VerifyFile(PathOf(file.Name), file); return true; }
+        catch (InvalidDataException) { return false; }
+    }
 
     private bool IsFileInstalled(ModelFile file)
     {
@@ -61,7 +94,7 @@ public sealed class ModelStore
             var reporter = new ProgressReporter(progress, TotalBytes);
             foreach (var file in Files)
             {
-                if (IsFileInstalled(file))
+                if (IsVerified(file))
                 {
                     reporter.Add(file.Size);
                     continue;
@@ -97,16 +130,20 @@ public sealed class ModelStore
             using var response = await SendAsync(request, ct).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.PartialContent)
             {
+                var range = response.Content.Headers.ContentRange;
+                if (range is null || range.Unit != "bytes" || range.From != existing ||
+                    range.To != file.Size - 1 || range.Length != file.Size)
+                    throw new InvalidDataException("Invalid model download range.");
                 // Önceki inişin baytları da özete girmeli.
                 await HashExistingAsync(partPath, hash, ct).ConfigureAwait(false);
                 reporter.Add(existing);
-                await WriteBodyAsync(response, partPath, FileMode.Append, hash, reporter, ct).ConfigureAwait(false);
+                await WriteBodyAsync(response, partPath, FileMode.Append, hash, reporter, file.Size, ct).ConfigureAwait(false);
             }
             else
             {
                 // Sunucu kaldığı yerden vermiyorsa baştan.
                 response.EnsureSuccessStatusCode();
-                await WriteBodyAsync(response, partPath, FileMode.Create, hash, reporter, ct).ConfigureAwait(false);
+                await WriteBodyAsync(response, partPath, FileMode.Create, hash, reporter, file.Size, ct).ConfigureAwait(false);
             }
         }
         else if (existing == file.Size)
@@ -119,7 +156,7 @@ public sealed class ModelStore
             using var request = new HttpRequestMessage(HttpMethod.Get, file.Url);
             using var response = await SendAsync(request, ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            await WriteBodyAsync(response, partPath, FileMode.Create, hash, reporter, ct).ConfigureAwait(false);
+            await WriteBodyAsync(response, partPath, FileMode.Create, hash, reporter, file.Size, ct).ConfigureAwait(false);
         }
 
         var length = new FileInfo(partPath).Length;
@@ -131,11 +168,29 @@ public sealed class ModelStore
             throw new InvalidDataException(
                 $"{file.Name}: expected {file.Size} bytes / {file.Sha256}, got {length} bytes / {actual}");
         }
+        ct.ThrowIfCancellationRequested();
         File.Move(partPath, finalPath, overwrite: true);
     }
 
-    private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-        _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(StallTimeout);
+        try
+        {
+            var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (response.RequestMessage?.RequestUri is { } uri && uri.Scheme != Uri.UriSchemeHttps)
+            {
+                response.Dispose();
+                throw new InvalidDataException("Insecure model download redirect.");
+            }
+            return response;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException("Model download headers timed out");
+        }
+    }
 
     private static async Task HashExistingAsync(string path, IncrementalHash hash, CancellationToken ct)
     {
@@ -147,10 +202,13 @@ public sealed class ModelStore
     }
 
     private static async Task WriteBodyAsync(HttpResponseMessage response, string partPath, FileMode mode,
-        IncrementalHash hash, ProgressReporter reporter, CancellationToken ct)
+        IncrementalHash hash, ProgressReporter reporter, long expectedSize, CancellationToken ct)
     {
         await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         await using var output = new FileStream(partPath, mode, FileAccess.Write, FileShare.None, 1 << 16, true);
+        var remaining = expectedSize - output.Length;
+        if (response.Content.Headers.ContentLength is { } declared && declared > remaining)
+            throw new InvalidDataException("Model download exceeds manifest size.");
         var buffer = new byte[1 << 16];
         using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
         while (true)
@@ -166,6 +224,8 @@ public sealed class ModelStore
                 throw new TimeoutException("Model download stalled");
             }
             if (read == 0) break;
+            if (read > remaining) throw new InvalidDataException("Model download exceeds manifest size.");
+            remaining -= read;
             hash.AppendData(buffer, 0, read);
             await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
             reporter.Add(read);
