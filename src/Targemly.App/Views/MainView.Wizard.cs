@@ -55,7 +55,7 @@ public partial class MainView
         SetupWizardLayer.Visibility = Visibility.Visible;
         WizardCancelButton.Visibility = File.Exists(SetupCompletePath) ? Visibility.Visible : Visibility.Collapsed;
         WizardKeyInput.Clear();
-        WizardKeyStatus.Text = controller.HasGeminiKey ? UiText.L("المفتاح محفوظ بالفعل، مش محتاجة تدخليه تاني.") : UiText.L("اكتبي مفتاح Gemini لو مش محفوظ.");
+        RefreshEngineControls();
         WizardFontSizeSlider.Value = controller.Settings.Style.FontSize;
         foreach (ComboBoxItem option in WizardPlacementBox.Items)
             if (option.Tag?.ToString() == controller.Settings.Style.Placement.ToString())
@@ -110,12 +110,18 @@ public partial class MainView
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            wizardStep = controller.NanoLocalEnabled ? 3 : 2;
+            wizardStep = 2;
             SetWizardStep();
             return;
         }
         if (wizardStep == 2)
         {
+            if (controller.NanoLocalEnabled)
+            {
+                wizardStep = 3;
+                SetWizardStep();
+                return;
+            }
             var newKey = WizardKeyInput.Password.Trim();
             if (newKey.Length > 0)
             {
@@ -131,7 +137,7 @@ public partial class MainView
                         return;
                     }
                     WizardKeyInput.Clear();
-                    controller.Settings = controller.Settings with { Engine = TranslationEngine.Gemini, OnlineTranslation = true };
+                    RefreshEngineControls();
                 }
                 catch (Exception ex)
                 {
@@ -188,7 +194,7 @@ public partial class MainView
     private void OnWizardBack(object sender, RoutedEventArgs e)
     {
         if (wizardStep <= 1) return;
-        wizardStep = controller.NanoLocalEnabled && wizardStep == 3 ? 1 : wizardStep - 1;
+        wizardStep--;
         SetWizardStep();
     }
 
@@ -228,7 +234,7 @@ public partial class MainView
         SummarySource.Text = settings.VideoSource == VideoSourceType.CaptureCard
             ? (string.IsNullOrWhiteSpace(settings.CaptureCardDeviceName) ? "OBS / capture window" : "USB / HDMI capture card")
             : "Desktop / OBS window";
-        SummaryKey.Text = controller.NanoLocalEnabled ? "Nano Local (Offline)" : controller.HasGeminiKey ? UiText.L("المفتاح محفوظ") : UiText.L("المفتاح مطلوب");
+        SummaryKey.Text = UiText.Key(controller.NanoLocalEnabled ? "engineNano" : "engineGemini");
         SummaryObs.Text = controller.OverlayClients > 0 ? UiText.L("متصل") : UiText.L("غير متصل");
     }
 

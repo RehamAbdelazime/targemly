@@ -57,6 +57,7 @@ public partial class MainView
         if (tab == TabOcrArea) UpdateOcrBox();
         if (tab == TabDisplay) UpdateObsPreview();
         if (tab == TabZones) RefreshLiveZoneEditor();
+        if (tab == TabModels) RefreshEngineControls();
     }
 
     private void OnBackHome(object sender, RoutedEventArgs e)

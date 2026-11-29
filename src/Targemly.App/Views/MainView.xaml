@@ -101,8 +101,9 @@
        <TextBlock x:Name="HomeCaptureText" Text="{ui:Tr ui0027}" Foreground="#B0C6D4" FontSize="12"/></StackPanel>
      </StackPanel>
      <StackPanel Grid.Column="1" Margin="0,0,18,0"><TextBlock Text="{ui:Tr ui0028}" Style="{StaticResource TargemlyLabel}"/>
-      <TextBlock x:Name="SummaryKey" Text="{ui:Tr ui0026}" Margin="0,9,0,0" FontSize="16" FontWeight="SemiBold"/>
+      <TextBlock x:Name="SummaryKey" Text="{ui:Tr ui0026}" Margin="0,9,0,0" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
       <StackPanel Orientation="Horizontal" Margin="0,8,0,0"><Ellipse x:Name="HomePcDot" Width="7" Height="7" Fill="#7990A4" VerticalAlignment="Center" Margin="0,0,7,0"/><TextBlock x:Name="HomePcText" Text="{ui:Tr ui0027}" FontSize="12" Foreground="#B0C6D4"/></StackPanel>
+      <Button Content="{ui:Tr engineChange}" Click="OnChangeEngine" Style="{StaticResource TargemlyButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Padding="10,5"/>
      </StackPanel>
      <StackPanel Grid.Column="2"><TextBlock Text="{ui:Tr ui0029}" Style="{StaticResource TargemlyLabel}"/>
       <TextBlock x:Name="SummaryObs" Text="{ui:Tr ui0030}" Margin="0,9,0,0" FontSize="16" FontWeight="SemiBold"/>
@@ -184,13 +185,18 @@
        </Grid>
       </Border>
      </Grid>
-     <!-- Step 2: reuse the saved encrypted Windows key, never ask user to re-enter it. -->
-     <StackPanel x:Name="WizardKeyStep" Visibility="Collapsed" HorizontalAlignment="Center" MaxWidth="550" VerticalAlignment="Center">
-      <TextBlock Text="{ui:Tr ui0053}" Style="{StaticResource TargemlyTitle}" FontSize="23" Margin="0,0,0,10"/>
-      <TextBlock Text="{ui:Tr ui0054}" TextWrapping="Wrap" Foreground="#B6C7D6" Margin="0,0,0,24"/>
-      <TextBlock x:Name="WizardKeyStatus" Text="{ui:Tr ui0055}" Foreground="#80DDF2" Margin="0,0,0,15"/>
-      <PasswordBox x:Name="WizardKeyInput" MinHeight="42" Margin="0,0,0,12"/>
-      <TextBlock Text="{ui:Tr ui0056}" Style="{StaticResource TargemlyLabel}" TextWrapping="Wrap"/>
+     <StackPanel x:Name="WizardKeyStep" Visibility="Collapsed" HorizontalAlignment="Center" Width="490" VerticalAlignment="Center">
+      <TextBlock Text="{ui:Tr engineChoose}" Style="{StaticResource TargemlyTitle}" FontSize="23" Margin="0,0,0,16"/>
+      <RadioButton x:Name="WizardNanoRadio" GroupName="WizardEngine" Tag="NanoLocal" Click="OnEngineSelected" Content="{ui:Tr engineNanoRecommended}" Margin="0,0,0,5"/>
+      <TextBlock Text="{ui:Tr engineNanoDesc}" TextWrapping="Wrap" Style="{StaticResource TargemlyLabel}" Margin="24,0,0,16"/>
+      <RadioButton x:Name="WizardGeminiRadio" GroupName="WizardEngine" Tag="Gemini" Click="OnEngineSelected" Content="{ui:Tr engineGemini}" Margin="0,0,0,5"/>
+      <TextBlock Text="{ui:Tr engineGeminiDesc}" TextWrapping="Wrap" Style="{StaticResource TargemlyLabel}" Margin="24,0,0,18"/>
+      <TextBlock x:Name="WizardNanoStatus" TextWrapping="Wrap" Foreground="#80DDF2" Margin="0,0,0,10"/>
+      <StackPanel x:Name="WizardCloudKeyPanel" Visibility="Collapsed">
+       <TextBlock x:Name="WizardKeyStatus" Text="{ui:Tr ui0055}" TextWrapping="Wrap" Foreground="#80DDF2" Margin="0,0,0,10"/>
+       <PasswordBox x:Name="WizardKeyInput" MinHeight="42" Margin="0,0,0,10"/>
+       <TextBlock Text="{ui:Tr ui0056}" Style="{StaticResource TargemlyLabel}" TextWrapping="Wrap"/>
+      </StackPanel>
      </StackPanel>
      <!-- Step 3: interactive RegionPicker resizes the real reading rectangle on the captured frame. -->
      <Grid x:Name="WizardZonesStep" Visibility="Collapsed">
@@ -326,16 +332,54 @@
      </StackPanel>
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:c="clr-namespace:Targemly.App.Controls" x:Name="PanelModels" Visibility="Collapsed">
       <TextBlock Text="{ui:Tr ui0139}" FontSize="21" FontWeight="Bold" Margin="0,0,0,16"/>
-      <Border x:Name="NanoLocalPanel" Visibility="Collapsed" Style="{StaticResource TargemlyPanel}" Margin="0,0,0,12"><StackPanel><TextBlock Text="Nano Local — Alpha" Style="{StaticResource TargemlyTitle}"/><TextBlock Text="English → Egyptian Arabic. Offline, one local model, no API key. The model is loaded when translation starts and released when stopped." TextWrapping="Wrap" Margin="0,10,0,10"/><Button Content="Character profiles" Click="OnEditCharacterProfiles" Style="{StaticResource TargemlyButton}"/></StackPanel></Border>
-      <StackPanel x:Name="CloudTranslationPanel">
-      <Border Style="{StaticResource TargemlyPanel}" Margin="0,0,0,12"><StackPanel><TextBlock Text="{ui:Tr ui0140}" Style="{StaticResource TargemlyTitle}" Margin="0,0,0,8"/><TextBlock Text="{ui:Tr ui0141}" Foreground="#80DDF2" TextWrapping="Wrap" Margin="0,0,0,12"/><TextBlock x:Name="GeminiKeyStatus" Text="{ui:Tr ui0142}" Style="{StaticResource TargemlyLabel}" Margin="0,0,0,8"/><TextBlock Text="{ui:Tr ui0143}" Style="{StaticResource TargemlyLabel}" Margin="0,0,0,6"/><DockPanel><Button Content="{ui:Tr ui0144}" Click="OnGeminiSave" DockPanel.Dock="Right" Style="{StaticResource TargemlyButton}" Margin="8,0,0,0"/><PasswordBox x:Name="GeminiKeyInput" MinHeight="34"/></DockPanel></StackPanel></Border>
-      <Border Style="{StaticResource TargemlyPanel}" Margin="0,0,0,12"><StackPanel>
-       <TextBlock Text="{ui:Tr ui0145}" Style="{StaticResource TargemlyTitle}" Margin="0,0,0,8"/>
-       <TextBlock Text="{ui:Tr ui0146}" TextWrapping="Wrap" Style="{StaticResource TargemlyLabel}" Margin="0,0,0,10"/>
-       <Button Content="{ui:Tr ui0147}" Click="OnEditLocalFallback" Style="{StaticResource TargemlyButton}"/>
-      </StackPanel></Border>
-      <Border Style="{StaticResource TargemlyPanel}"><StackPanel><TextBlock Text="{ui:Tr ui0148}" Style="{StaticResource TargemlyTitle}" Margin="0,0,0,8"/><TextBlock Text="{ui:Tr ui0149}" Style="{StaticResource TargemlyLabel}" Margin="0,0,0,14"/><Button Content="{ui:Tr ui0150}" Click="OnEditGeminiPrompt" Style="{StaticResource TargemlyPrimary}"/><TextBlock Text="{ui:Tr ui0151}" TextWrapping="Wrap" Style="{StaticResource TargemlyLabel}" Margin="0,14,0,8"/><StackPanel Orientation="Horizontal"><Button Content="{ui:Tr ui0152}" Click="OnEditActiveGame" Style="{StaticResource TargemlyButton}" Margin="0,0,8,0"/><Button Content="{ui:Tr ui0153}" Click="OnEditCharacterProfiles" Style="{StaticResource TargemlyButton}"/></StackPanel><TextBlock Text="{ui:Tr ui0154}" Style="{StaticResource TargemlyLabel}" Margin="0,14,0,0"/></StackPanel></Border>
-      </StackPanel>
+      <TextBlock Text="{ui:Tr engineIntro}" Style="{StaticResource TargemlyLabel}" TextWrapping="Wrap" Margin="0,0,0,16"/>
+      <Grid x:Name="EnginePicker" Margin="0,0,0,16">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+       <Border x:Name="NanoChoiceCard" Style="{StaticResource TargemlyPanel}" BorderThickness="2" Padding="18" Margin="0,0,8,0">
+        <StackPanel>
+         <RadioButton x:Name="NanoEngineRadio" GroupName="SettingsEngine" Tag="NanoLocal" Click="OnEngineSelected" Content="{ui:Tr engineNano}" FontSize="17" FontWeight="SemiBold"/>
+         <Border Background="#193D40" CornerRadius="5" Padding="8,3" HorizontalAlignment="Left" Margin="0,12,0,10"><TextBlock Text="{ui:Tr engineRecommended}" Foreground="#80DDF2" FontSize="11" FontWeight="SemiBold"/></Border>
+         <TextBlock Text="{ui:Tr engineNanoDesc}" TextWrapping="Wrap" Foreground="#B6C7D6" Margin="0,0,0,14"/>
+         <TextBlock x:Name="NanoChoiceStatus" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#80DDF2"/>
+        </StackPanel>
+       </Border>
+       <Border x:Name="GeminiChoiceCard" Grid.Column="1" Style="{StaticResource TargemlyPanel}" BorderThickness="2" Padding="18" Margin="8,0,0,0">
+        <StackPanel>
+         <RadioButton x:Name="GeminiEngineRadio" GroupName="SettingsEngine" Tag="Gemini" Click="OnEngineSelected" Content="{ui:Tr engineGemini}" FontSize="17" FontWeight="SemiBold"/>
+         <Border Background="#3B3023" CornerRadius="5" Padding="8,3" HorizontalAlignment="Left" Margin="0,12,0,10"><TextBlock Text="{ui:Tr engineOnlineBadge}" Foreground="#F7CC88" FontSize="11" FontWeight="SemiBold"/></Border>
+         <TextBlock Text="{ui:Tr engineGeminiDesc}" TextWrapping="Wrap" Foreground="#B6C7D6" Margin="0,0,0,14"/>
+         <TextBlock x:Name="GeminiChoiceStatus" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#B6C7D6"/>
+        </StackPanel>
+       </Border>
+      </Grid>
+      <TextBlock x:Name="EngineLockedNote" Text="{ui:Tr engineStopToChange}" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#F7CC88" Margin="0,0,0,12"/>
+      <Border x:Name="NanoLocalPanel" Style="{StaticResource TargemlyPanel}" Margin="0,0,0,12">
+       <StackPanel>
+        <TextBlock Text="{ui:Tr engineLocalSetup}" Style="{StaticResource TargemlyTitle}" Margin="0,0,0,8"/>
+        <TextBlock x:Name="NanoInstallStatus" TextWrapping="Wrap" Style="{StaticResource TargemlyLabel}" Margin="0,0,0,12"/>
+        <Button x:Name="NanoInstallButton" Content="{ui:Tr engineInstall}" Click="OnInstallNano" Style="{StaticResource TargemlyPrimary}" HorizontalAlignment="Left"/>
+        <TextBlock Text="{ui:Tr engineLocalFootnote}" Style="{StaticResource TargemlyLabel}" TextWrapping="Wrap" Margin="0,12,0,0"/>
+       </StackPanel>
+      </Border>
+      <Border x:Name="CloudTranslationPanel" Visibility="Collapsed" Style="{StaticResource TargemlyPanel}" Margin="0,0,0,12">
+       <StackPanel>
+        <TextBlock Text="{ui:Tr ui0053}" Style="{StaticResource TargemlyTitle}" Margin="0,0,0,8"/>
+        <TextBlock x:Name="GeminiKeyStatus" Style="{StaticResource TargemlyLabel}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+        <DockPanel x:Name="GeminiKeyEditor">
+         <Button Content="{ui:Tr ui0144}" Click="OnGeminiSave" DockPanel.Dock="Right" Style="{StaticResource TargemlyButton}" Margin="8,0,0,0"/>
+         <PasswordBox x:Name="GeminiKeyInput" MinHeight="36"/>
+        </DockPanel>
+        <TextBlock Text="{ui:Tr engineCloudFootnote}" Style="{StaticResource TargemlyLabel}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+       </StackPanel>
+      </Border>
+      <Expander Header="{ui:Tr engineAdvanced}" Foreground="#B6C7D6" Margin="0,4,0,0">
+       <Border Style="{StaticResource TargemlyPanel}" Margin="0,10,0,0">
+        <StackPanel>
+         <TextBlock Text="{ui:Tr ui0151}" TextWrapping="Wrap" Style="{StaticResource TargemlyLabel}" Margin="0,0,0,10"/>
+         <WrapPanel><Button Content="{ui:Tr ui0152}" Click="OnEditActiveGame" Style="{StaticResource TargemlyButton}" Margin="0,0,8,8"/><Button Content="{ui:Tr ui0153}" Click="OnEditCharacterProfiles" Style="{StaticResource TargemlyButton}" Margin="0,0,8,8"/><Button x:Name="CloudPromptButton" Content="{ui:Tr ui0150}" Click="OnEditGeminiPrompt" Style="{StaticResource TargemlyButton}" Margin="0,0,0,8"/></WrapPanel>
+        </StackPanel>
+       </Border>
+      </Expander>
      </StackPanel>
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:c="clr-namespace:Targemly.App.Controls" x:Name="PanelGuide" Visibility="Collapsed"><TextBlock Text="{ui:Tr ui0155}" FontSize="21" FontWeight="Bold" Margin="0,0,0,16"/><Border Style="{StaticResource TargemlyPanel}"><StackPanel><TextBlock Text="{ui:Tr ui0156}" FontSize="16" Margin="0,0,0,12"/><TextBlock Text="{ui:Tr ui0157}" FontSize="16" Margin="0,0,0,12"/><TextBlock Text="{ui:Tr ui0158}" FontSize="16" Margin="0,0,0,12"/><TextBlock Text="{ui:Tr ui0159}" FontSize="16" Margin="0,0,0,14"/><Button Content="{ui:Tr ui0160}" Style="{StaticResource TargemlyButton}" Click="OnResetAll" Margin="0,0,0,8"/><Button Content="{ui:Tr ui0161}" Click="OnAbout" Style="{StaticResource TargemlyButton}"/></StackPanel></Border></StackPanel>
      </StackPanel>

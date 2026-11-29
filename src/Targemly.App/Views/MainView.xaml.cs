@@ -109,6 +109,7 @@ public partial class MainView : UserControl
 
     private async void OnToggle(object sender, RoutedEventArgs e)
     {
+        if (nanoInstalling || engineKeyBusy || wizardBusy || controller.IsStarting) return;
         if (controller.IsRunning)
         {
             controller.Stop();
@@ -135,12 +136,12 @@ public partial class MainView : UserControl
         if (controller.IsStarting) return;
         if (controller.NanoLocalEnabled && !controller.NanoLocalInstalled)
         {
-            UiText.Show("Nano model or native runtime is missing. Use the Nano Alpha packaging script.", "Nano Local", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowSettings(TabModels);
             return;
         }
         await controller.StartAsync();
         if (controller.NanoLocalEnabled && !controller.IsRunning)
-            UiText.Show("Nano could not start. Check the selected Vulkan device and free GPU memory. No cloud fallback was used.", "Nano Local", MessageBoxButton.OK, MessageBoxImage.Warning);
+            UiText.Show(UiText.Key("engineNanoFailed"), UiText.Key("engineNano"), MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     // --- Sekme Yönetimi ---
