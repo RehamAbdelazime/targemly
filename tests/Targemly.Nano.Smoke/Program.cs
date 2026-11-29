@@ -750,6 +750,48 @@ var oldContextResult = await oldContextWork.WaitAsync(TimeSpan.FromSeconds(5));
 contextWrapper.CommitAcceptedSubtitle("Old scene.", oldContextResult);
 Check(contextInner.Accepted.Count == 0, "Late response cannot stage context after reset");
 
+// Shared native admission: one active lease, dialogue ahead of already
+// waiting side work, FIFO within the same class and immediate cancellation.
+var admission = new InferenceAdmissionGate();
+var activeAdmission = await admission.EnterAsync(InferenceWorkKind.LiveZone);
+using var canceledWait = new CancellationTokenSource();
+var zoneAdmission = admission.EnterAsync(InferenceWorkKind.LiveZone);
+var manualAdmission = admission.EnterAsync(InferenceWorkKind.Manual);
+var canceledAdmission = admission.EnterAsync(InferenceWorkKind.LiveDialogue, canceledWait.Token);
+var liveAdmission1 = admission.EnterAsync(InferenceWorkKind.LiveDialogue);
+var liveAdmission2 = admission.EnterAsync(InferenceWorkKind.LiveDialogue);
+Check(admission.WaitingCount == 5 && !liveAdmission1.IsCompleted, "No concurrent native admission");
+canceledWait.Cancel();
+try { await canceledAdmission; throw new Exception("Canceled admission was granted"); }
+catch (OperationCanceledException) { }
+Check(admission.WaitingCount == 4, "Obsolete waiter removed immediately");
+activeAdmission.Dispose();
+var liveLease1 = await liveAdmission1.WaitAsync(TimeSpan.FromSeconds(5));
+Check(!liveAdmission2.IsCompleted && !manualAdmission.IsCompleted && !zoneAdmission.IsCompleted, "Dialogue wins over queued manual and zone");
+liveLease1.Dispose();
+liveLease1.Dispose(); // lease is idempotent
+var liveLease2 = await liveAdmission2.WaitAsync(TimeSpan.FromSeconds(5));
+Check(!manualAdmission.IsCompleted, "FIFO within live class");
+liveLease2.Dispose();
+var manualLease = await manualAdmission.WaitAsync(TimeSpan.FromSeconds(5));
+Check(!zoneAdmission.IsCompleted, "Manual wins over automatic zones");
+manualLease.Dispose();
+(await zoneAdmission.WaitAsync(TimeSpan.FromSeconds(5))).Dispose();
+Check(admission.WaitingCount == 0, "Queue drains");
+using (var finalLease = await admission.EnterAsync(InferenceWorkKind.Initialization))
+    Check(admission.WaitingCount == 0, "Gate reusable after cancellation");
+for (int iteration = 0; iteration < 50; iteration++)
+{
+    var heldLease = await admission.EnterAsync(InferenceWorkKind.Manual);
+    using var raceCancellation = new CancellationTokenSource();
+    var racing = admission.EnterAsync(InferenceWorkKind.LiveDialogue, raceCancellation.Token);
+    await Task.WhenAll(Task.Run(heldLease.Dispose), Task.Run(raceCancellation.Cancel));
+    try { (await racing.WaitAsync(TimeSpan.FromSeconds(5))).Dispose(); }
+    catch (OperationCanceledException) { }
+    using var recovered = await admission.EnterAsync(InferenceWorkKind.Manual).WaitAsync(TimeSpan.FromSeconds(5));
+    Check(admission.WaitingCount == 0, "Grant/cancellation race cannot leak lease");
+}
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

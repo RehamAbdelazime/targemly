@@ -25,9 +25,10 @@ public sealed class LiveServices : IAppServices
             return nanoRuntime.PrepareAsync();
         }
     }
-    public ITextTranslator? MakeNanoLocalTranslator()
+    public ITextTranslator? MakeNanoLocalTranslator() => MakeNanoLocalTranslator(InferenceWorkKind.Manual);
+    public ITextTranslator? MakeNanoLocalTranslator(InferenceWorkKind kind)
     {
-        lock (nanoGate) return nanoRuntime is null ? null : new NanoTranslator(nanoRuntime, () => CommunityPatchManager.Shared.PlayedGameTitle ?? ActiveGameTitle.Current());
+        lock (nanoGate) return nanoRuntime is null ? null : new NanoTranslator(nanoRuntime, () => CommunityPatchManager.Shared.PlayedGameTitle ?? ActiveGameTitle.Current(), kind);
     }
     public void StopNanoLocal()
     {

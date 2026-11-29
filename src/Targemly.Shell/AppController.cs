@@ -483,7 +483,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         }
         // (Önce cihaz üstü çeviri gösterip Gemini'ninkini sonra yerine koyma denendi: ekrandaki yazının değişmesi
         // kullanıcıya göre mantıklı değildi; Gemini seçiliyse çeviri yine doğrudan Gemini'den gelir. Hattın Upgrader'ı kaldı.)
-        var liveTranslator = new ContinuationTranslator(MakeTranslator(),
+        var liveTranslator = new ContinuationTranslator(MakeTranslator(InferenceWorkKind.LiveDialogue),
             looksMisread: text => SubtitlePipeline.ExtraMisreadCheck?.Invoke(text) ?? false)
         {
             Names = names,

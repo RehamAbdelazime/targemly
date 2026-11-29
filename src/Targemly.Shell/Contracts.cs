@@ -216,6 +216,7 @@ public interface IAppServices
     bool NanoLocalInstalled => false;
     Task PrepareNanoLocalAsync() => Task.CompletedTask;
     ITextTranslator? MakeNanoLocalTranslator() => null;
+    ITextTranslator? MakeNanoLocalTranslator(InferenceWorkKind kind) => MakeNanoLocalTranslator();
     void StopNanoLocal() { }
     /// <summary>Google Gemini çevirmeni; <paramref name="fallback"/> Gemini'ye ulaşılamayan satırları çevirir.</summary>
     ITextTranslator? MakeGeminiTranslator(string key, ITextTranslator? fallback) => null;

@@ -15,10 +15,10 @@ namespace Targemly.Shell;
 
 public sealed partial class AppController
 {
-    private ITextTranslator MakeTranslator()
+    private ITextTranslator MakeTranslator(InferenceWorkKind kind = InferenceWorkKind.Manual)
     {
         if (NanoLocalEnabled)
-            return services.MakeNanoLocalTranslator() ?? new UnavailableTranslator(TranslatorStatus.EngineFailed);
+            return services.MakeNanoLocalTranslator(kind) ?? new UnavailableTranslator(TranslatorStatus.EngineFailed);
         if (store.Load<string>(StoreKeys.GeminiKey) is { Length: > 0 } key &&
             services.MakeGeminiTranslator(key, null, settings.SourceLanguage, settings.TargetLanguage) is { } gemini)
             return gemini;

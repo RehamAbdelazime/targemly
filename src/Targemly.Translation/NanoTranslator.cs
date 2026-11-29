@@ -46,7 +46,7 @@ public static class NanoPrompt
 }
 
 /// <summary>Independent accepted dialogue context per pipeline/zone; one shared native runtime.</summary>
-public sealed class NanoTranslator(NanoRuntime runtime, Func<string?> currentGame) : ISpeakerAwareTranslator, IDeferredDialogueTranslator
+public sealed class NanoTranslator(NanoRuntime runtime, Func<string?> currentGame, InferenceWorkKind kind = InferenceWorkKind.Manual) : ISpeakerAwareTranslator, IDeferredDialogueTranslator
 {
     private readonly object gate = new();
     private readonly Queue<(string Text, long At)> previous = new();
@@ -89,7 +89,7 @@ public sealed class NanoTranslator(NanoRuntime runtime, Func<string?> currentGam
         // An unlabeled subtitle has no verified speaker. Avoid file metadata,
         // profile sorting and SHA256 work on the usual speakerless path.
         var gender = string.IsNullOrWhiteSpace(speaker) ? null : CharacterProfiles.ForGame(game).GenderOf(speaker);
-        return runtime.TranslateAsync(NanoPrompt.Build(text, context, gender), cancellationToken);
+        return runtime.TranslateAsync(NanoPrompt.Build(text, context, gender), cancellationToken, kind);
     }
 
     public void EnableDisplayedOnlyContext() { }

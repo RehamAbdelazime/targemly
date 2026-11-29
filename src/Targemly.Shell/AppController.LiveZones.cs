@@ -33,7 +33,7 @@ public sealed partial class AppController
         var regionReader = services.MakeReader(settings.SourceLanguage);
         if (regionReader is null) return;
         LiveZoneCoordinator? built = null;
-        built = new LiveZoneCoordinator(configured, regionReader, MakeTranslator, server,
+        built = new LiveZoneCoordinator(configured, regionReader, () => MakeTranslator(InferenceWorkKind.LiveZone), server,
             (slot, source, target) => post(() =>
             {
                 if (ReferenceEquals(liveZones, built)) LiveZoneTranslated?.Invoke(slot, source, target);

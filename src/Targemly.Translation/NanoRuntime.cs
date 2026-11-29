@@ -17,7 +17,7 @@ public sealed class NanoRuntime : IDisposable
     private readonly string executable, model, device;
     private readonly string? expectedModelSha256;
     private readonly object gate = new();
-    private readonly SemaphoreSlim serial = new(1, 1);
+    private readonly InferenceAdmissionGate serial = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
     { Timeout = Timeout.InfiniteTimeSpan };
@@ -123,11 +123,9 @@ public sealed class NanoRuntime : IDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
         var ct = timeout.Token;
-        bool entered = false;
         try
         {
-            await serial.WaitAsync(ct).ConfigureAwait(false);
-            entered = true;
+            using var lease = await serial.EnterAsync(InferenceWorkKind.Initialization, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             await VerifyModelBeforeLaunchAsync(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
@@ -174,22 +172,20 @@ public sealed class NanoRuntime : IDisposable
             SubtitleLog.Write("Nano startup failed: " + error.GetType().Name);
             throw new TranslatorException(TranslatorStatus.EngineFailed, error);
         }
-        finally { if (entered) serial.Release(); }
     }
 
-    public async Task<string> TranslateAsync(string prompt, CancellationToken cancellationToken)
+    public async Task<string> TranslateAsync(string prompt, CancellationToken cancellationToken,
+        InferenceWorkKind kind = InferenceWorkKind.Manual)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         var ct = timeout.Token;
-        bool entered = false;
         try
         {
             long queuedAt = Stopwatch.GetTimestamp();
-            await serial.WaitAsync(ct).ConfigureAwait(false);
-            entered = true;
+            using var lease = await serial.EnterAsync(kind, ct).ConfigureAwait(false);
             var waitMs = Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds;
-            if (waitMs >= 10) SubtitleLog.Write($"Nano runtime queue: {waitMs:F1} ms");
+            if (waitMs >= 10) SubtitleLog.Write($"Nano runtime queue: {waitMs:F1} ms; kind={kind}");
             ct.ThrowIfCancellationRequested();
             RequireRunning();
             if (!ready) throw new TranslatorException(TranslatorStatus.EngineFailed);
@@ -204,14 +200,13 @@ public sealed class NanoRuntime : IDisposable
             using var response = await http.SendAsync(req, ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var translated = NanoPrompt.ReadAnswer(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-            SubtitleLog.Write($"Nano inference: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms");
+            SubtitleLog.Write($"Nano inference: {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms; kind={kind}");
             return translated;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (TranslatorException) { throw; }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or InvalidOperationException or JsonException or KeyNotFoundException)
         { throw new TranslatorException(TranslatorStatus.EngineFailed, error); }
-        finally { if (entered) serial.Release(); }
     }
 
     public void Dispose()

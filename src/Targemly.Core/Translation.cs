@@ -5,6 +5,8 @@
 namespace Targemly.Core;
 
 /// <summary>Bir satırı oyun dilinden hedef dile çevirir (cihaz üstünde).</summary>
+public enum InferenceWorkKind { Initialization, LiveDialogue, Manual, LiveZone }
+
 public interface ITextTranslator
 {
     Task<string> TranslateAsync(string text, CancellationToken cancellationToken = default);
