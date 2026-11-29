@@ -24,10 +24,19 @@ public static class NanoPrompt
     public static string ReadAnswer(string json)
     {
         using var document = JsonDocument.Parse(json);
-        var choice = document.RootElement.GetProperty("choices")[0];
-        if (choice.GetProperty("finish_reason").GetString() != "stop")
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array ||
+            choices.GetArrayLength() == 0)
             throw new TranslatorException(TranslatorStatus.EngineFailed);
-        var result = choice.GetProperty("message").GetProperty("content").GetString()?.Trim() ?? "";
+        var choice = choices[0];
+        if (choice.ValueKind != JsonValueKind.Object ||
+            !choice.TryGetProperty("finish_reason", out var finish) || finish.ValueKind != JsonValueKind.String ||
+            finish.GetString() != "stop" ||
+            !choice.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object ||
+            !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.String)
+            throw new TranslatorException(TranslatorStatus.EngineFailed);
+        var result = content.GetString()?.Trim() ?? "";
         if (result.Length == 0 || !Regex.IsMatch(result, "[\u0600-\u06ff]") ||
             result.Contains("<|") || result.Contains("<ifm|") || result.Contains("</ifm|") ||
             result.Contains("<think>") || result.Contains("</think>"))

@@ -7,12 +7,24 @@ public static class LiveZoneFrameSignature
 {
     public const int Columns = 64;
     public const int Rows = 24;
+    public const int SampleCount = Columns * Rows;
 
     public static byte[] Sample(Frame frame, CropRegion region)
     {
-        var bytes = new byte[Columns * Rows];
+        var bytes = new byte[SampleCount];
+        Sample(frame, region, bytes);
+        return bytes;
+    }
+
+    /// <summary>Writes into caller-owned storage for allocation-free repeated sampling.</summary>
+    public static void Sample(Frame frame, CropRegion region, Span<byte> bytes)
+    {
+        if (bytes.Length != SampleCount) throw new ArgumentException("Unexpected signature length.", nameof(bytes));
         if (frame.Width < 1 || frame.Height < 1 || region.Right <= region.Left || region.Bottom <= region.Top)
-            return bytes;
+        {
+            bytes.Clear();
+            return;
+        }
         var left = Math.Clamp((int)(frame.Width * region.Left), 0, frame.Width - 1);
         var top = Math.Clamp((int)(frame.Height * region.Top), 0, frame.Height - 1);
         var width = Math.Max(1, Math.Min(frame.Width - left, (int)(frame.Width * (region.Right - region.Left))));
@@ -27,7 +39,6 @@ public static class LiveZoneFrameSignature
                     (2 * frame.Pixels[pixel + 1]) + frame.Pixels[pixel + 2]) / 4);
             }
         }
-        return bytes;
     }
 
     public static bool Changed(byte[]? previous, byte[] current)

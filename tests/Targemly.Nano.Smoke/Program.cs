@@ -12,7 +12,12 @@ Check(NanoPrompt.ReadAnswer("""{"choices":[{"finish_reason":"stop","message":{"c
 foreach (var bad in new[] {
     """{"choices":[{"finish_reason":"length","message":{"content":"أنا خلصت."}}]}""",
     """{"choices":[{"finish_reason":"stop","message":{"content":"Hello."}}]}""",
-    """{"choices":[{"finish_reason":"stop","message":{"content":"<think>أنا خلصت."}}]}"""
+    """{"choices":[{"finish_reason":"stop","message":{"content":"<think>أنا خلصت."}}]}""",
+    """{"choices":[]}""",
+    """{"choices":[null]}""",
+    """{"choices":[{"finish_reason":"stop","message":{"content":null}}]}""",
+    """{"choices":[{"finish_reason":123}]}""",
+    """{}"""
 })
 {
     bool rejected = false;
@@ -84,4 +89,41 @@ for (int pass = 0; pass < 20; pass++)
                 actual.Pixels[dest+2] == expected && actual.Pixels[dest+3] == 255, "WhiteTextOnly equivalence");
         }
 }
+// Compare optimized scaling against the original coordinate calculation on padded input.
+for (int pass = 0; pass < 12; pass++)
+{
+    int width = 1 + pass, height = 1 + pass % 4, stride = width * 4 + 8;
+    var pixels = new byte[stride * height];
+    random.NextBytes(pixels);
+    var input = new Frame(pixels, width, height, stride);
+    foreach (int factor in new[] { 1, 2, 3 })
+    {
+        var actual = input.Scaled(factor);
+        for (int y = 0; y < actual.Height; y++)
+            for (int x = 0; x < actual.Width; x++)
+            {
+                double sx = Math.Clamp((x + 0.5) / factor - 0.5, 0, width - 1);
+                double sy = Math.Clamp((y + 0.5) / factor - 0.5, 0, height - 1);
+                int x0 = (int)sx, y0 = (int)sy;
+                int x1 = Math.Min(x0 + 1, width - 1), y1 = Math.Min(y0 + 1, height - 1);
+                for (int c = 0; c < 4; c++)
+                {
+                    double P(int xx, int yy) => pixels[yy * stride + xx * 4 + c];
+                    var top = P(x0, y0) + (P(x1, y0) - P(x0, y0)) * (sx - x0);
+                    var bottom = P(x0, y1) + (P(x1, y1) - P(x0, y1)) * (sx - x0);
+                    Check(actual.Pixels[y * actual.Stride + x * 4 + c] ==
+                        (byte)Math.Round(top + (bottom - top) * (sy - y0)), "Scaled pixel equivalence");
+                }
+            }
+    }
+    var region = new CropRegion(0.1, 0.9, 0.15, 0.8);
+    var buffer = new byte[LiveZoneFrameSignature.SampleCount];
+    buffer.AsSpan().Fill(255);
+    LiveZoneFrameSignature.Sample(input, region, buffer);
+    Check(buffer.SequenceEqual(LiveZoneFrameSignature.Sample(input, region)), "Reusable signature");
+    LiveZoneFrameSignature.Sample(input, new CropRegion(0.5, 0.5, 0.5, 0.5), buffer);
+    Check(buffer.All(b => b == 0), "Empty ROI clears reused signature");
+}
+Check(ReadingFallback.FirstLines(Frame.Blank(0, 0), _ => throw new Exception("Empty frame OCR")).Lines.Count == 0,
+    "Empty frames do not invoke OCR");
 Console.WriteLine("Nano, OCR scheduler, stabilization and pixel equivalence smoke checks passed.");

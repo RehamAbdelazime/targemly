@@ -14,7 +14,9 @@ public sealed class LiveZoneCoordinator : IDisposable
     private sealed class ZoneState(LiveZoneSettings configuration)
     {
         public LiveZoneSettings Config = configuration;
-        public byte[]? Signature;
+        public byte[] Signature = new byte[LiveZoneFrameSignature.SampleCount];
+        public byte[] SampleBuffer = new byte[LiveZoneFrameSignature.SampleCount];
+        public bool HasSignature;
         public long LastSampleAt;
         public long LastScheduledAt;
         public Frame? Pending;
@@ -68,9 +70,10 @@ public sealed class LiveZoneCoordinator : IDisposable
             {
                 if (!state.Config.Enabled || now - state.LastSampleAt < 300) continue;
                 state.LastSampleAt = now;
-                var signature = LiveZoneFrameSignature.Sample(frame, state.Config.Region);
-                var changed = LiveZoneFrameSignature.Changed(state.Signature, signature);
-                state.Signature = signature;
+                LiveZoneFrameSignature.Sample(frame, state.Config.Region, state.SampleBuffer);
+                var changed = !state.HasSignature || LiveZoneFrameSignature.Changed(state.Signature, state.SampleBuffer);
+                (state.Signature, state.SampleBuffer) = (state.SampleBuffer, state.Signature);
+                state.HasSignature = true;
                 // Periodically re-read even static screens to detect missed or occluded text,
                 // but keep the expensive extra OCR rate strictly bounded.
                 var elapsed = now - state.LastScheduledAt;

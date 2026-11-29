@@ -10,7 +10,7 @@ public sealed class Frame(byte[] pixels, int width, int height, int stride)
     public int Height { get; } = height;
     public int Stride { get; } = stride;
 
-    public static Frame Blank(int width, int height) => new(new byte[width * height * 4], width, height, width * 4);
+    public static Frame Blank(int width, int height) => new(new byte[checked(width * height * 4)], width, height, checked(width * 4));
 
     /// <summary>Yerel kodun verdiği tamponun kopyası (tampon yalnız geri çağrı süresince geçerlidir).</summary>
     public static unsafe Frame Copy(IntPtr bgra, int width, int height, int stride)
@@ -38,7 +38,17 @@ public sealed class Frame(byte[] pixels, int width, int height, int stride)
     /// <summary>İki doğrusal (bilinear) büyütme; kısa satırların okunmasına yardım eder.</summary>
     public Frame Scaled(int factor)
     {
-        var result = Blank(Width * factor, Height * factor);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(factor);
+        var result = Blank(checked(Width * factor), checked(Height * factor));
+        if (result.Width == 0 || result.Height == 0) return result;
+        // Horizontal coordinates are identical for every destination row.
+        var columns = new (int Left, int Right, double Fraction)[result.Width];
+        for (var tx = 0; tx < result.Width; tx++)
+        {
+            var sx = Math.Max(0, Math.Min(((tx + 0.5) / factor) - 0.5, Width - 1.0));
+            int x0 = (int)sx;
+            columns[tx] = (x0 * 4, Math.Min(x0 + 1, Width - 1) * 4, sx - x0);
+        }
         for (var ty = 0; ty < result.Height; ty++)
         {
             var sy = Math.Min(((ty + 0.5) / factor) - 0.5, Height - 1.0);
@@ -46,19 +56,19 @@ public sealed class Frame(byte[] pixels, int width, int height, int stride)
             var y0 = (int)sy;
             var y1 = Math.Min(y0 + 1, Height - 1);
             var fy = sy - y0;
+            int upperRow = y0 * Stride, lowerRow = y1 * Stride;
+            int outputRow = ty * result.Stride;
             for (var tx = 0; tx < result.Width; tx++)
             {
-                var sx = Math.Min(((tx + 0.5) / factor) - 0.5, Width - 1.0);
-                if (sx < 0) sx = 0;
-                var x0 = (int)sx;
-                var x1 = Math.Min(x0 + 1, Width - 1);
-                var fx = sx - x0;
+                var (left, right, fx) = columns[tx];
+                int upperLeft = upperRow + left, upperRight = upperRow + right;
+                int lowerLeft = lowerRow + left, lowerRight = lowerRow + right;
+                int output = outputRow + tx * 4;
                 for (var c = 0; c < 4; c++)
                 {
-                    double P(int x, int y) => Pixels[(y * Stride) + (x * 4) + c];
-                    var top = P(x0, y0) + ((P(x1, y0) - P(x0, y0)) * fx);
-                    var bottom = P(x0, y1) + ((P(x1, y1) - P(x0, y1)) * fx);
-                    result.Pixels[(ty * result.Stride) + (tx * 4) + c] = (byte)Math.Round(top + ((bottom - top) * fy));
+                    var top = Pixels[upperLeft + c] + ((Pixels[upperRight + c] - Pixels[upperLeft + c]) * fx);
+                    var bottom = Pixels[lowerLeft + c] + ((Pixels[lowerRight + c] - Pixels[lowerLeft + c]) * fx);
+                    result.Pixels[output + c] = (byte)Math.Round(top + ((bottom - top) * fy));
                 }
             }
         }
@@ -221,6 +231,7 @@ public static class ReadingFallback
 
     public static Reading FirstLines(Frame image, Func<Frame, Reading> recognize, bool parallel = true)
     {
+        if (image.Width <= 0 || image.Height <= 0) return Reading.Empty;
         var reading = recognize(image);
         if (reading.Lines.Count > 0) return reading;
 
