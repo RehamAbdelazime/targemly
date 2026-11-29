@@ -39,3 +39,14 @@ Prior audit commits 6ad25e5 and 622f921 and persistence commit b3a72da passed th
 - New smoke coverage: bounded snapshot queue, snapshot failure recovery, cancellation-ignoring backend for manual region/screen, locator throttle and fresh source state. Windows portable workflows succeeded for 50c2892 and 5b9cf07; d5e2eb7 was in progress at last check. No physical capture, GPU or extended-run measurement performed.
 
 Further architecture work: permanent archive writer needs a lossless queue/shutdown contract and measurements; `SubtitlePipeline` still needs characterization tests before extracting stabilization/queue/publication responsibilities; WPF dispatcher callbacks and capture-source races require real integration tests. Separate reader construction cost and OCR contention should be benchmarked. No new features, classifier logic, model or prompt modifications.
+
+## SubtitlePipeline decomposition
+
+- Extracted `SubtitleFrameReader` (raw OCR cache, original capture timestamp, scheduler, failure recovery) and `SubtitleReadingFilter` (existing ordered OCR cleanup). Session validity and state mutation still use the original pipeline gate; native OCR stays outside it. No OCR heuristic changes.
+- Extracted `SubtitleRequestQueue` (bounded waiting FIFO, revision eviction, expiry, latest-only pruning). The orchestrator retains in-flight worker and cancellation ownership. Revision matching runs once per waiting entry rather than twice. No new cross-zone priority policy.
+- Extracted `SubtitleRecall` (last translated pairs and time-limited repeated source lookup) and centralized normal engine/pack publication metadata and metrics. The existing display guards and timing policy remain in the orchestrator. Recall uses a single timestamp per operation.
+- The main pipeline is 969 lines at 2c7bfa4 (previously 1104 lines), with four separately testable internal components. No public pipeline signature changes. Smoke project has explicit internal visibility for direct component tests.
+- Added regression coverage for OCR cache reuse, transient OCR failure, native OCR completion after reset, FIFO capacity and expiry, latest-visible filtering, and recall replacement/eviction/reset.
+- Windows portable checks passed for c6bcc91, b67c6c2 and 9dd5b72 at time of review. The recall/publication commit requires its own validation. Full performance measurements and physical-device integration are still pending.
+
+Remaining: the hold/revision decision flow, in-flight worker and callback ordering still share pipeline state; further separation needs more characterization coverage. Permanent archive writes, dependency/security review, native lifecycle and long-duration profiling remain open. This pass is not an exhaustive repository review.
