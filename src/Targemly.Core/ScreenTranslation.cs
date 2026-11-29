@@ -48,6 +48,7 @@ public static class ScreenTranslation
         Reading reading, ITextTranslator translator,
         Action<IReadOnlyList<Item>>? progress = null, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var items = new List<Item>();
         var groups = Groups(reading);
         if (translator.TranslatesTogether)
@@ -72,7 +73,11 @@ public static class ScreenTranslation
             cancellationToken.ThrowIfCancellationRequested();
             var translated = new List<string>(group.Paragraphs.Count);
             foreach (var paragraph in group.Paragraphs)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 translated.Add(await translator.TranslateAsync(paragraph, cancellationToken).ConfigureAwait(false));
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             if (Build(group, translated) is not { } item) continue;
             items.Add(item);
             progress?.Invoke([.. items]);

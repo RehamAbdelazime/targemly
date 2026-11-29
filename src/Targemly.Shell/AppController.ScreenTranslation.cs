@@ -36,55 +36,76 @@ public sealed partial class AppController
 
     private async Task<(ExtraRegionOutcome Outcome, RegionTranslation.Result? Result)> RunRegionAsync(Frame frame, CropRegion region, bool toOverlay, bool toPcPopup)
     {
-        var reader = activeReader;
-        if (!isRunning || reader is null) return (ExtraRegionOutcome.NotRunning, null);
-        // Tuşa üst üste basılınca ikinci bir okuma başlamaz.
-        if (Interlocked.Exchange(ref extraBusy, 1) == 1) return (ExtraRegionOutcome.Busy, null);
+        if (!isRunning || activeReader is null || disposed) return (ExtraRegionOutcome.NotRunning, null);
+        using var work = new CancellationTokenSource();
+        int generation;
+        lock (manualWorkGate)
+        {
+            if (regionWork is not null) return (ExtraRegionOutcome.Busy, null);
+            regionWork = work;
+            generation = manualGeneration;
+        }
         try
         {
             RegionTranslation.Result? result;
             try
             {
-                result = await RegionTranslation.TranslateOnceAsync(frame, region, reader, MakeTranslator());
+                // HybridReader has mutable per-stream state and is not thread-safe.
+                // Manual OCR gets its own reader; the heavyweight model remains shared.
+                var reader = services.MakeSubtitleReader(settings.SourceLanguage);
+                if (reader is null) return (ExtraRegionOutcome.NotRunning, null);
+                result = await RegionTranslation.TranslateOnceAsync(frame, region, reader, MakeTranslator(), work.Token);
+            }
+            catch (OperationCanceledException) when (work.IsCancellationRequested)
+            {
+                return (ExtraRegionOutcome.NotRunning, null);
             }
             catch (TranslatorException error)
             {
-                post(() => TranslatorStatus = error.Status);
+                if (work.IsCancellationRequested) return (ExtraRegionOutcome.NotRunning, null);
+                post(() => { if (IsManualGeneration(generation)) TranslatorStatus = error.Status; });
                 return (ExtraRegionOutcome.TranslatorUnavailable, null);
             }
             catch
             {
                 return (ExtraRegionOutcome.Failed, null);
             }
-            if (result is null)
+            lock (manualWorkGate)
             {
-                var message = text["No text found in this area."];
+                if (work.IsCancellationRequested || !ReferenceEquals(regionWork, work) || disposed)
+                    return (ExtraRegionOutcome.NotRunning, null);
+                if (result is null)
+                {
+                    var message = text["No text found in this area."];
+                    if (toOverlay)
+                    {
+                        server.SendStyle(settings.Style);
+                        server.SendSubtitle(message, 2500, new TextBox(region.Left, region.Top, region.Right, region.Bottom));
+                    }
+                    if (toPcPopup) post(() => { if (IsManualGeneration(generation)) PcResultReady?.Invoke(message, 2500); });
+                    return (ExtraRegionOutcome.NoText, null);
+                }
+                result = result with { Translation = PublicStreamTextGuard.Sanitize(result.Translation) };
+                var milliseconds = RegionTranslation.DisplayMilliseconds(result.Translation);
                 if (toOverlay)
                 {
                     server.SendStyle(settings.Style);
-                    server.SendSubtitle(message, 2500, new TextBox(region.Left, region.Top, region.Right, region.Bottom));
+                    server.SendSubtitle(result.Translation, milliseconds, result.Box, result.Structured);
                 }
-                if (toPcPopup) post(() => PcResultReady?.Invoke(message, 2500));
-                return (ExtraRegionOutcome.NoText, null);
+                post(() =>
+                {
+                    if (!IsManualGeneration(generation)) return;
+                    LastSource = result.Source;
+                    LastTranslation = result.Translation;
+                    if (toPcPopup) PcResultReady?.Invoke(result.Translation, milliseconds);
+                });
+                return (ExtraRegionOutcome.Shown, result);
             }
-            result = result with { Translation = PublicStreamTextGuard.Sanitize(result.Translation) };
-            var milliseconds = RegionTranslation.DisplayMilliseconds(result.Translation);
-            if (toOverlay)
-            {
-                server.SendStyle(settings.Style);
-                server.SendSubtitle(result.Translation, milliseconds, result.Box, result.Structured);
-            }
-            post(() =>
-            {
-                LastSource = result.Source;
-                LastTranslation = result.Translation;
-                if (toPcPopup) PcResultReady?.Invoke(result.Translation, milliseconds);
-            });
-            return (ExtraRegionOutcome.Shown, result);
         }
         finally
         {
-            Volatile.Write(ref extraBusy, 0);
+            lock (manualWorkGate)
+                if (ReferenceEquals(regionWork, work)) regionWork = null;
         }
     }
 
@@ -94,41 +115,55 @@ public sealed partial class AppController
     /// </summary>
     public async Task<ScreenOutcome> TranslateScreenAsync()
     {
-        var reader = activeReader;
-        if (!isRunning || reader is null || lastFrame is not { } frame) return ScreenOutcome.NotRunning;
-        if (screenWork is { } running)
-        {
-            running.Cancel();
-            screenWork = null;
-            HideScreen();
-            return ScreenOutcome.Cleared;
-        }
-        if (DateTime.UtcNow < screenShownUntil)
-        {
-            HideScreen();
-            return ScreenOutcome.Cleared;
-        }
-
+        if (!isRunning || activeReader is null || disposed || lastFrame is not { } frame) return ScreenOutcome.NotRunning;
         using var work = new CancellationTokenSource();
-        screenWork = work;
-        server.SendStyle(settings.Style);
-        server.SendSubtitle(text["Translating the screen…"], 2500);
+        int generation;
+        lock (manualWorkGate)
+        {
+            if (screenWork is { } running)
+            {
+                screenWork = null;
+                running.Cancel();
+                HideScreen();
+                return ScreenOutcome.Cleared;
+            }
+            if (DateTime.UtcNow < screenShownUntil)
+            {
+                HideScreen();
+                return ScreenOutcome.Cleared;
+            }
+            screenWork = work;
+            generation = manualGeneration;
+            server.SendStyle(settings.Style);
+            server.SendSubtitle(text["Translating the screen…"], 2500);
+        }
+        bool IsCurrent() => !disposed && ReferenceEquals(screenWork, work) && !work.IsCancellationRequested;
         try
         {
+            var reader = services.MakeSubtitleReader(settings.SourceLanguage);
+            if (reader is null) return ScreenOutcome.NotRunning;
             var translator = MakeTranslator();
             var items = await ScreenTranslation.TranslateAsync(frame, reader, translator, shown =>
             {
-                if (work.IsCancellationRequested) return;
-                server.SendScreen(shown, ScreenTranslation.DisplayMilliseconds(shown));
-                screenShownUntil = DateTime.UtcNow.AddMilliseconds(ScreenTranslation.DisplayMilliseconds(shown));
+                lock (manualWorkGate)
+                {
+                    if (!IsCurrent()) return;
+                    var duration = ScreenTranslation.DisplayMilliseconds(shown);
+                    server.SendScreen(shown, duration);
+                    screenShownUntil = DateTime.UtcNow.AddMilliseconds(duration);
+                }
             }, work.Token);
-            server.Clear();
-            if (items.Count == 0)
+            lock (manualWorkGate)
             {
-                server.SendSubtitle(text["No text found on the screen."], 2500);
-                return ScreenOutcome.NoText;
+                if (!IsCurrent()) return ScreenOutcome.Cleared;
+                server.Clear();
+                if (items.Count == 0)
+                {
+                    server.SendSubtitle(text["No text found on the screen."], 2500);
+                    return ScreenOutcome.NoText;
+                }
+                return ScreenOutcome.Shown;
             }
-            return ScreenOutcome.Shown;
         }
         catch (OperationCanceledException)
         {
@@ -136,19 +171,48 @@ public sealed partial class AppController
         }
         catch (TranslatorException error)
         {
-            post(() => TranslatorStatus = error.Status);
-            ShowScreenFailure(error);
-            return ScreenOutcome.TranslatorUnavailable;
+            lock (manualWorkGate)
+            {
+                if (!IsCurrent()) return ScreenOutcome.Cleared;
+                post(() => { if (IsManualGeneration(generation)) TranslatorStatus = error.Status; });
+                ShowScreenFailure(error);
+                return ScreenOutcome.TranslatorUnavailable;
+            }
         }
         catch (Exception error)
         {
-            SubtitleLog.Write($"ekran çevrilemedi: {error.GetType().Name}: {error.Message}");
-            ShowScreenFailure(error);
-            return ScreenOutcome.Failed;
+            lock (manualWorkGate)
+            {
+                if (!IsCurrent()) return ScreenOutcome.Cleared;
+                SubtitleLog.Write("Screen translation failed: " + error.GetType().Name);
+                ShowScreenFailure(error);
+                return ScreenOutcome.Failed;
+            }
         }
         finally
         {
-            if (screenWork == work) screenWork = null;
+            lock (manualWorkGate)
+                if (ReferenceEquals(screenWork, work)) screenWork = null;
+        }
+    }
+
+    private bool IsManualGeneration(int generation)
+    {
+        lock (manualWorkGate) return !disposed && manualGeneration == generation;
+    }
+
+    private void InvalidateManualWork()
+    {
+        lock (manualWorkGate)
+        {
+            manualGeneration++;
+            var hadScreen = screenWork is not null || DateTime.UtcNow < screenShownUntil;
+            screenWork?.Cancel();
+            screenWork = null;
+            regionWork?.Cancel();
+            regionWork = null;
+            screenShownUntil = default;
+            if (hadScreen) server.ClearScreen();
         }
     }
 

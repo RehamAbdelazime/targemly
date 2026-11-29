@@ -27,6 +27,7 @@ public static class RegionTranslation
         var area = RegionCropper.Crop(frame, region);
         // Tek okuma olduğu için "derin" okuma açık: boş görünen bölgede büyütülmüş okuma da denenir.
         var reading = (await Task.Run(() => reader.ReadLines(area, true), cancellationToken).ConfigureAwait(false)).WithoutButtonPrompts();
+        cancellationToken.ThrowIfCancellationRequested();
         if (reading.Lines.Count == 0) return null;
 
         var whole = new TextBox(region.Left, region.Top, region.Right, region.Bottom);
@@ -35,7 +36,9 @@ public static class RegionTranslation
         var translated = new List<string>(blocks.Count);
         foreach (var block in blocks)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var text = await translator.TranslateAsync(block.Text, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             translated.Add(block.Bullet ? "• " + text : text);
         }
         return new Result(string.Join('\n', blocks.Select(block => block.Text)), string.Join('\n', translated), box, blocks.Count > 1);

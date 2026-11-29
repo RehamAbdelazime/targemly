@@ -245,7 +245,35 @@ await recoveringWriter.WaitAsync().WaitAsync(TimeSpan.FromSeconds(5));
 recoveringWriter.Submit("recover");
 await recoveringWriter.CompleteAsync().WaitAsync(TimeSpan.FromSeconds(5));
 Check(failedWrites == 1 && recovered.SequenceEqual(new[] {"recover"}), "Snapshot writer recovers after write error");
-Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE and snapshot writer smoke checks passed.");
+// A backend that ignores cancellation must not publish a completed manual translation.
+using (var cancelled = new CancellationTokenSource())
+{
+    var slow = new AuditTranslator();
+    var request = RegionTranslation.TranslateOnceAsync(tinyFrame, fullRegion,
+        new AuditReader { Text = "Hello there." }, slow, cancelled.Token);
+    await slow.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    cancelled.Cancel();
+    slow.Result.SetResult("أهلا بيك.");
+    bool ignored = false;
+    try { await request.WaitAsync(TimeSpan.FromSeconds(5)); }
+    catch (OperationCanceledException) { ignored = true; }
+    Check(ignored, "Cancelled manual region never returns stale translation");
+}
+using (var cancelled = new CancellationTokenSource())
+{
+    var slow = new AuditTranslator();
+    int progressCount = 0;
+    var reading = new Reading(new[] { new TextLine("Hello there.", new TextBox(0.1, 0.1, 0.8, 0.2)) });
+    var request = ScreenTranslation.TranslateAsync(reading, slow, _ => progressCount++, cancelled.Token);
+    await slow.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    cancelled.Cancel();
+    slow.Result.SetResult("أهلا بيك.");
+    bool ignored = false;
+    try { await request.WaitAsync(TimeSpan.FromSeconds(5)); }
+    catch (OperationCanceledException) { ignored = true; }
+    Check(ignored && progressCount == 0, "Cancelled screen never publishes stale progress");
+}
+Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer and manual cancellation smoke checks passed.");
 
 sealed class AuditReader : ITextReader
 {

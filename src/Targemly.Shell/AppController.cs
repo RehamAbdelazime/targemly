@@ -60,7 +60,6 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     public event Action<int, string>? LiveZoneStatusChanged;
     /// <summary>Hattın yazı okuyucusu; ek bölgelerin tek seferlik okuması da bunu kullanır.</summary>
     private ITextReader? activeReader;
-    private int extraBusy;
     private bool subtitlesPaused;
     /// <summary>Oyundaki altyazının son görüldüğü yer; deneme altyazısı OBS overlay'de oraya yerleşir.</summary>
     private TextBox? lastSubtitleBox;
@@ -281,7 +280,10 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     public event Action<string, int>? PcResultReady;
 
     /// <summary>Süren "ekranı çevir" işi; yeniden basılınca iptal edilir.</summary>
+    private readonly object manualWorkGate = new();
     private CancellationTokenSource? screenWork;
+    private CancellationTokenSource? regionWork;
+    private int manualGeneration;
     /// <summary>OBS overlay'deki ekran çevirilerinin kalkacağı an; bu andan önce yeniden basmak onları kaldırır.</summary>
     private DateTime screenShownUntil;
 
@@ -354,11 +356,8 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
         // Yeni "Başlat" eski oturumdan kalan (belki takılmış) okumayı beklemeden temiz başlar.
         frameGate.Reset();
         activeReader = null;
-        screenWork?.Cancel();
-        screenWork = null;
+        InvalidateManualWork();
         services.StopNanoLocal();
-        if (DateTime.UtcNow < screenShownUntil) server.ClearScreen();
-        screenShownUntil = default;
         SubtitlesPaused = false;
         post(() => SubtitlesCleared?.Invoke());
         ActiveSourceLanguage = null;
@@ -448,6 +447,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     /// <summary>Okuma hattını güncel dillerle (yeniden) kurar.</summary>
     private void MakePipeline()
     {
+        InvalidateManualWork();
         pipeline?.Reset();
         pipeline = null;
         // Eski hatta süren okuma beklenmez; yeni hat ilk karesini hemen alır.
@@ -637,6 +637,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             RebuildLiveZones();
         if (state.Phase == SessionPhase.Disconnected)
         {
+            InvalidateManualWork();
             pipeline?.Reset();
             server.Clear();
             liveZones?.Dispose();
