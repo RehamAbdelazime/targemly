@@ -51,6 +51,8 @@
   var fixed = { size: params.get('size'), bottom: params.get('bottom'), bg: params.get('bg') };
   var timer = null;
   var previousTimer = null;
+  var subtitleRevision = -1;
+  var traceTiming = params.get('trace') === '1';
   // Synchronized by default: the old Arabic line must not linger over a new English line.
   // A user can opt into the legacy two-line history using ?stack=1.
   var stackPrevious = params.get('stack') === '1';
@@ -201,7 +203,7 @@
       nextText.startsWith(plain) && nextText.length - plain.length <= 55;
   }
 
-  function show(text, duration, box, replaces, paragraphs) {
+  function show(text, duration, box, replaces, paragraphs, exactExpiry) {
     clearTimeout(timer);
     var incoming = String(text || '').trim();
     if (!incoming) { hide(); return; }
@@ -223,17 +225,59 @@
     currentText = readableLines(incoming);
     currentLine.textContent = currentText;
     apply(lastStyle);  // style and geometry also recompute when OBS changes settings live.
-    timer = setTimeout(hide, Math.max(1000, duration || 8000));
+    timer = setTimeout(hide, exactExpiry ? Math.max(0, duration) : Math.max(1000, duration || 8000));
   }
 
   apply({});
   // Keep OBS viewers identified separately in the SSE endpoint.
   var events = new EventSource('/events?viewer=obs');
   events.addEventListener('style', function (e) { try { apply(JSON.parse(e.data)); } catch (err) {} });
-  events.addEventListener('subtitle', function (e) {
-    try { var d = JSON.parse(e.data); show(d.text, d.duration, d.box, d.replace, d.paragraphs); } catch (err) {}
+  function acceptRevision(data) {
+    if (!Number.isSafeInteger(data.revision)) return true; // older servers
+    if (data.revision < subtitleRevision) return false;
+    subtitleRevision = data.revision;
+    return true;
+  }
+  function traceDisplay(kind, revision, receivedAt) {
+    if (!traceTiming || typeof requestAnimationFrame !== 'function') return;
+    // A second animation callback is a browser render opportunity, NOT an
+    // OBS compositor/video presentation timestamp.
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        console.debug('Targemly overlay', kind, 'revision=' + revision,
+          'received=' + receivedAt, 'renderOpportunity=' + Date.now(),
+          'current=' + (revision === subtitleRevision));
+      });
+    });
+  }
+  events.addEventListener('open', function () {
+    subtitleRevision = -1; // the server may have restarted
+    hide();
   });
-  events.addEventListener('clear', hide);
+  events.addEventListener('error', hide);
+  events.addEventListener('subtitle', function (e) {
+    try {
+      var d = JSON.parse(e.data);
+      if (!acceptRevision(d)) return;
+      var received = Date.now();
+      var remaining = Number(d.duration);
+      var absolute = Number.isFinite(d.expiresAt);
+      if (absolute) {
+        remaining = Math.min(remaining, d.expiresAt - received);
+        if (!(remaining > 0)) { hide(); return; }
+      }
+      show(d.text, remaining, d.box, d.replace, d.paragraphs, absolute);
+      traceDisplay('show', d.revision, received);
+    } catch (err) {}
+  });
+  events.addEventListener('clear', function (e) {
+    try {
+      var d = JSON.parse(e.data || '{}');
+      if (!acceptRevision(d)) return;
+      hide();
+      traceDisplay('clear', d.revision, Date.now());
+    } catch (err) {}
+  });
   events.addEventListener('zone', function(e) { try { showZone(JSON.parse(e.data)); } catch(err) {} });
   events.addEventListener('zone-clear', function(e) { try { clearZone(JSON.parse(e.data).slot); } catch(err) {} });
   events.addEventListener('zones-clear', clearZones);

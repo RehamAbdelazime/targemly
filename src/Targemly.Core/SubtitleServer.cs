@@ -110,6 +110,8 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
     private int servingRequests;
     // Snapshot for OBS Browser Source reconnects. Never replay an expired caption.
     private (long ExpiresAt, SortedDictionary<string, object> Payload)? activeSubtitle;
+    // Main subtitle channel only; zones keep their separate protocol.
+    private long subtitleRevision;
     private TcpListener? listener;
     private Timer? pingTimer;
     private SubtitleStyle? lastStyle;
@@ -196,7 +198,6 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
         text = PublicStreamTextGuard.Sanitize(text);
         var json = new SortedDictionary<string, object>
         {
-            ["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             ["duration"] = durationMs,
             ["text"] = text,
         };
@@ -212,7 +213,11 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
                 // Zemin satırdan satıra zıplamasın, aynı altyazıda daralmasın (StableCover).
                 json["box"] = BoxJson(cover ? stableCover.Next(CoverFit.Box(b, text, style!.FontSize), newLine: !replaces) : b);
             }
-            activeSubtitle = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + durationMs, json);
+            var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            json["at"] = sentAt;
+            json["expiresAt"] = sentAt + durationMs;
+            json["revision"] = ++subtitleRevision;
+            activeSubtitle = (sentAt + durationMs, json);
             Broadcast(Frame("subtitle", json));
         }
         EventSent?.Invoke(new SubtitleEvent(SubtitleEventKind.Subtitle, text, durationMs, paragraphs, replaces));
@@ -228,7 +233,7 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
         lock (gate)
         {
             activeSubtitle = null;
-            Broadcast(Frame("clear", new SortedDictionary<string, object>()));
+            Broadcast(Frame("clear", new SortedDictionary<string, object> { ["revision"] = ++subtitleRevision }));
         }
         EventSent?.Invoke(SubtitleEvent.Cleared);
     }
@@ -469,6 +474,12 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
                     ["duration"] = (int)Math.Max(100, live.ExpiresAt - now),
                 };
                 head.Append(Frame("subtitle", payload));
+            }
+            else
+            {
+                // An empty snapshot is authoritative too. A browser that missed
+                // a clear while disconnected must not retain its previous text.
+                head.Append(Frame("clear", new SortedDictionary<string, object> { ["revision"] = subtitleRevision }));
             }
             clients.Add(client);
         }

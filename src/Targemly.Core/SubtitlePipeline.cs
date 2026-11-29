@@ -718,7 +718,10 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             Write(deferred.Request, "publication discarded: source retired during uncertainty");
         deferredLiveResult = null;
         liveEvidenceUncertain = false;
+        var retiring = live.Current;
         var cleared = live.Retire(now());
+        if (TraceObservations && retiring is not null)
+            Write(retiring, $"trace retire: session={retiring.Session}; tick={now()}; displayed={cleared is not null}");
         pending.Clear("skipped: live source retired", Write);
         if (inFlight is { } old)
         {
@@ -748,6 +751,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         live.Confirm(request);
         liveEvidenceUncertain = false;
         Write(request, $"live source confirmed: session={session}; {SubtitleLog.Excerpt(source)}");
+        if (TraceObservations)
+            Write(request, $"trace confirm: session={session}; capture={request.Read.CapturedAt}; tick={now()}; source={System.Text.Json.JsonSerializer.Serialize(source)}");
         if (recalled is { } restored)
         {
             speculation?.Cancel();
@@ -1206,7 +1211,12 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         LastMetrics = metrics;
         Write(request, Timing(metrics));
         if (UsesLiveOwnership)
-            LiveDisplayChanged?.Invoke(live.Publish(request, translated, origin, durationMs));
+        {
+            var display = live.Publish(request, translated, origin, durationMs);
+            if (TraceObservations)
+                Write(request, $"trace show: session={request.Session}; tick={now()}; capture={read.CapturedAt}; version={display.Version}; source={System.Text.Json.JsonSerializer.Serialize(request.Source)}; target={System.Text.Json.JsonSerializer.Serialize(translated)}");
+            LiveDisplayChanged?.Invoke(display);
+        }
         return metrics;
     }
 

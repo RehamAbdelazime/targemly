@@ -47,6 +47,9 @@ jobs:
       - name: Nano prompt and response smoke checks
         shell: pwsh
         run: dotnet run --project tests/Targemly.Nano.Smoke/Targemly.Nano.Smoke.csproj -c Release
+      - name: OBS overlay event synchronization
+        shell: pwsh
+        run: node tests/obs-overlay/synchronization.mjs
       - name: Validate PowerShell script syntax
         shell: pwsh
         run: |
