@@ -46,8 +46,9 @@ public static class SubtitleLog
 
     public static void Disable()
     {
-        Flush();
+        // Stop accepting new entries before placing the flush barrier.
         lock (Gate) file = null;
+        Flush();
     }
 
     /// <summary>Bekleyen satırlar yazılana kadar bekler (testler ve kapanış için; en çok iki saniye).</summary>
@@ -61,10 +62,11 @@ public static class SubtitleLog
 
     public static void Write(string line)
     {
-        string? path;
-        lock (Gate) path = file;
-        if (path is null) return;
-        Queue.TryAdd((path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {line}\n", null));
+        lock (Gate)
+        {
+            if (file is null) return;
+            Queue.TryAdd((file, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {line}\n", null));
+        }
     }
 
     /// <summary>Günlükteki tırnaklı, tek satırlık, en çok <paramref name="limit"/> karakterlik alıntı.</summary>

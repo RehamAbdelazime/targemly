@@ -42,7 +42,9 @@ public sealed class DirectCaptureStreamSession(string deviceId, CapturePerforman
             stopSource = new CancellationTokenSource();
             var token = stopSource.Token;
             pacer.Reset();
-            lastFrameTimestamp = 0;
+            Interlocked.Exchange(ref lastFrameTimestamp, 0);
+            Volatile.Write(ref minFrameSpacingMs, 1000 / CapturePerformancePolicy.Rates(performance).ActiveFps);
+            Interlocked.Exchange(ref consecutiveFrameErrors, 0);
             StateChanged?.Invoke(SessionState.Connecting);
             captureTask = Task.Run(() => RunAsync(token));
         }
@@ -96,14 +98,27 @@ public sealed class DirectCaptureStreamSession(string deviceId, CapturePerforman
         }
         finally
         {
-            if (reader != null)
+            try
             {
-                reader.FrameArrived -= OnFrameArrived;
-                try { if (opened) await reader.StopAsync(); } catch { }
-                reader.Dispose();
+                if (reader != null)
+                {
+                    try
+                    {
+                        reader.FrameArrived -= OnFrameArrived;
+                        if (opened) await reader.StopAsync();
+                    }
+                    catch (Exception error)
+                    {
+                        SubtitleLog.Write("Capture reader stop failed: " + error.GetType().Name);
+                    }
+                    finally { reader.Dispose(); }
+                }
             }
-            try { capture?.Dispose(); }
-            finally { if (acquired) HardwareGate.Release(); }
+            finally
+            {
+                try { capture?.Dispose(); }
+                finally { if (acquired) HardwareGate.Release(); }
+            }
         }
     }
 
