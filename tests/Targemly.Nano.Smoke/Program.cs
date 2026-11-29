@@ -375,6 +375,15 @@ try
     bool badHash = false;
     try { ModelStore.VerifyFile(modelPath, modelFile); } catch (InvalidDataException) { badHash = true; }
     Check(badHash, "Same-size corrupted model rejected");
+    // An invalid Nano model must fail before attempting to launch a native process.
+    using (var nano = new NanoRuntime(Path.Combine(modelDirectory, "nonexistent.exe"),
+        modelPath, "Vulkan0", modelFile.Sha256))
+    {
+        bool refused = false;
+        try { await nano.PrepareAsync(); }
+        catch (TranslatorException error) when (error.Status == TranslatorStatus.EngineFailed) { refused = true; }
+        Check(refused, "Nano rejects corrupted model before native launch");
+    }
     foreach (var name in new[] { "../outside.onnx", "nested/../../outside.onnx", Path.GetFullPath(modelPath) })
     {
         bool rejected = false;

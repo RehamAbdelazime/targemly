@@ -50,3 +50,21 @@ Further architecture work: permanent archive writer needs a lossless queue/shutd
 - Windows portable checks passed for c6bcc91, b67c6c2 and 9dd5b72 at time of review. The recall/publication commit requires its own validation. Full performance measurements and physical-device integration are still pending.
 
 Remaining: the hold/revision decision flow, in-flight worker and callback ordering still share pipeline state; further separation needs more characterization coverage. Permanent archive writes, dependency/security review, native lifecycle and long-duration profiling remain open. This pass is not an exhaustive repository review.
+
+## Security, dependencies and reliability pass
+
+### Implemented
+
+- Provider HTTP clients that carry API keys now reject redirects, including Gemini's custom x-goog-api-key header. Windows DPAPI remains scoped to the current user; temporary plaintext serialization buffers are zeroed. Managed strings and the live JSON object still contain secrets while in use; this is not protection against a compromised local account.
+- OBS SSE remains loopback-only and checks the actual listener port and local Host header, rejecting missing, duplicate or foreign Host values (DNS rebinding mitigation). Existing local OBS URLs remain valid; custom hostname aliases are no longer accepted. No remote service or CORS enabled; other local processes can still read the unauthenticated overlay.
+- ModelStore validates relative manifest paths, HTTPS, hash format, positive sizes and duplicate paths. Download headers have a timeout; resumed ranges must match the manifest. Body writes are bounded by expected size. Existing same-size files are hash-verified when DownloadAsync runs; PP-OCR files are checked before native loading. A corrupt mandatory PP-OCR model disables the strong reader and preserves Windows OCR; a corrupt optional English model falls back to the generic model. Existing size-only status checks remain, so corruption may not be visible until actual load or explicit verification.
+- Nano's known baseline model hash is verified before each new native runtime launch, asynchronously and cancellably, within the existing startup deadline. No prompt, model weights or inference configuration changes. This adds startup disk I/O; it is not in the per-line hot path.
+- Updater refuses symbolic links/junctions in the source or target tree rather than copying data through them. Portable packaging rejects more private log, database journal and backup filenames. User data and rollback backup policy unchanged. These checks do not constitute a signed distribution or protection from concurrent malicious filesystem modification.
+- CI runs a direct/transitive NuGet advisory report, uploads JSON, and warns on High/Critical findings. It does not block the build solely for an advisory; review before merge. Checkout no longer persists GitHub credentials. No speculative package upgrades.
+
+### Remaining trust boundaries
+
+- Native llama-server.exe and DLLs have no independently trusted pinned runtime manifest/signature available in this repository. The model SHA256 is known, but local runtime imports and developer packaging still trust the selected runtime folder. Do not claim full native supply-chain verification. A signed/pinned upstream or developer-approved runtime manifest and real-device compatibility test are required.
+- Native port reservation/release still has a race with local processes; authentication and template checks are not independent proof of endpoint ownership. No proof of exploitable remote exposure was established.
+- No full secret-history scan, code-signing verification, penetration test, native CVE inventory or physical Windows/OBS runtime exercise has been completed. NuGet audit covers advisory data for resolved packages only, not all native binaries or the self-contained runtime. Logs/history/cache retain dialogue locally by existing design; DPAPI protects the key store only. Retention/encryption policy changes are out of scope.
+- Tests added for manifest path rejection, same-size model corruption, bounded oversized response, replacement of corrupt model, local Host validation, and Nano hash rejection before launch. Windows portable build for e4d3d28 passed. Later commits require their own results. No performance figures claimed.
