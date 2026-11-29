@@ -41,7 +41,8 @@ public static class Replay
         // production subtitle history/log. Use a separate output location.
         var logPath = Path.GetFullPath(options.Log);
         if (string.Equals(logPath, Path.GetFullPath(options.Video), StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(logPath, Path.GetFullPath(SubtitleLog.DefaultPath), StringComparison.OrdinalIgnoreCase))
+            string.Equals(logPath, Path.GetFullPath(SubtitleLog.DefaultPath), StringComparison.OrdinalIgnoreCase) ||
+            File.Exists(logPath) || File.Exists(logPath + ".1"))
         {
             app.Shutdown(2);
             return;

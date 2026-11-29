@@ -671,12 +671,13 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
 
     private void HandleFrame(Frame frame, IStreamSession? source = null)
     {
+        var deliveredAt = Environment.TickCount64;
         var generation = frameGate.Generation;
         var current = pipeline;
         var pipelineSession = current?.SessionGeneration;
         if (disposed || (source is not null && !ReferenceEquals(session, source))) return;
-        // Timestamp source delivery before preview/zone work. Acquisition and OBS paint remain outside this measurement.
-        var deliveredAt = Environment.TickCount64;
+        // Timestamp above precedes all pipeline locks and preview/zone work.
+        // Acquisition and OBS paint remain outside this measurement.
         // Preview is not the video pipeline: cap WPF notifications/copies to 5 FPS.
         // OCR and source scanning continue on every captured frame. Ignore any
         // queued update from a stopped/restarted session.
@@ -701,7 +702,9 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
             SubtitleLog.Write($"okuma {entry.Ms} ms'dir bitmedi; okuma hattı yeniden kuruldu");
             post(() =>
             {
-                if (ReferenceEquals(pipeline, current) && !disposed && !subtitlesPaused)
+                // A concurrent pause must not strand the watchdog's closed
+                // mailbox. Replacing the reader does not resume subtitles.
+                if (ReferenceEquals(pipeline, current) && !disposed)
                     MakePipeline();
             });
             return;
