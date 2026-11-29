@@ -147,7 +147,39 @@ Check(fakeSender.Sent == 1 && pipeline.LastPair is not null, "New session transl
 pipeline.Reset();
 Check(pipeline.LastPair is null && pipeline.LastMetrics is null && pipeline.LastBox is null,
     "Reset clears displayed metadata");
-Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence and pipeline smoke checks passed.");
+// Padded frames must not pass native row padding into packed OCR buffers.
+var padded = new Frame([1, 2, 3, 4, 99, 99, 99, 99, 5, 6, 7, 8, 99, 99, 99, 99], 1, 2, 8);
+var packedFrame = padded.Packed();
+Check(packedFrame.Stride == 4 && packedFrame.Pixels.SequenceEqual(new byte[] {1,2,3,4,5,6,7,8}), "Packed BGRA removes padding");
+Check(ReferenceEquals(packedFrame, packedFrame.Packed()), "Packed frame is reused without allocation");
+bool invalidPointer = false;
+try { Frame.Copy(IntPtr.Zero, 1, 1, 4); } catch (ArgumentNullException) { invalidPointer = true; }
+Check(invalidPointer, "Null native frame pointer rejected");
+var unicodeHistory = new SubtitleHistory();
+unicodeHistory.Add("Hello", new string('x', SubtitleHistory.MaxTextLength - 1) + "😀");
+Check(unicodeHistory.Entries[0].Translation.Length == SubtitleHistory.MaxTextLength - 1, "History clipping preserves UTF-16 pairs");
+var testDirectory = Path.Combine(Path.GetTempPath(), "targemly-audit-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(testDirectory);
+try
+{
+    var legacyFile = Path.Combine(testDirectory, "history.json");
+    var databaseFile = Path.Combine(testDirectory, "archive.sqlite3");
+    File.WriteAllText(legacyFile, "[]");
+    using (var archive = new TranslationArchive(databaseFile, legacyFile))
+    {
+        archive.Append("First", "الأول", LineOrigin.Engine);
+        Check(archive.Count == 1, "Invalid legacy root does not prevent archival");
+    }
+    var legacyJson = """{"entries":[{"id":1,"source":"Old","translation":"قديم","date":"2026-01-01T00:00:00Z","origin":"engine"}]}""";
+    File.WriteAllText(legacyFile, legacyJson);
+    using (var archive = new TranslationArchive(databaseFile, legacyFile))
+        Check(archive.Count == 2, "Repaired legacy history imported");
+    using (var archive = new TranslationArchive(databaseFile, legacyFile))
+        Check(archive.Count == 2, "Legacy import remains idempotent");
+    Check(File.ReadAllText(legacyFile) == legacyJson, "Legacy history remains untouched");
+}
+finally { Directory.Delete(testDirectory, recursive: true); }
+Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline and persistence smoke checks passed.");
 
 sealed class AuditReader : ITextReader
 {

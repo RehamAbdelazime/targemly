@@ -60,7 +60,7 @@ internal sealed class SqliteTranslationCache : IDisposable
             }
             catch (Exception error) when (StorageFailure(error))
             {
-                DisableStorage(); // In-memory cache and translation continue to work.
+                DisableStorage(error); // In-memory cache and translation continue to work.
             }
         }
 
@@ -94,7 +94,7 @@ internal sealed class SqliteTranslationCache : IDisposable
             }
             catch (Exception error) when (StorageFailure(error))
             {
-                DisableStorage();
+                DisableStorage(error);
             }
         }
         return true;
@@ -140,6 +140,7 @@ internal sealed class SqliteTranslationCache : IDisposable
                 Mode = SqliteOpenMode.ReadWriteCreate,
                 Cache = SqliteCacheMode.Private,
                 Pooling = false,
+                DefaultTimeout = 1,
             }.ToString());
             connection.Open();
             Execute(connection, "PRAGMA busy_timeout = 500");
@@ -162,6 +163,7 @@ internal sealed class SqliteTranslationCache : IDisposable
         catch (Exception error) when (StorageFailure(error))
         {
             connection?.Dispose();
+            SubtitleLog.Write("Translation cache open failed: " + error.GetType().Name + "; memory-only fallback");
             return false;
         }
     }
@@ -243,8 +245,10 @@ internal sealed class SqliteTranslationCache : IDisposable
         InvalidOperationException or DllNotFoundException or TypeInitializationException or
         BadImageFormatException;
 
-    private void DisableStorage()
+    private void DisableStorage(Exception? error = null)
     {
+        if (error is not null)
+            SubtitleLog.Write("Translation cache storage failed: " + error.GetType().Name + "; memory-only fallback");
         _connection?.Dispose();
         _connection = null;
         _attemptedOpen = true; // Never keep retrying a failing disk/native DLL mid-game.

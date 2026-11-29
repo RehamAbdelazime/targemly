@@ -104,7 +104,7 @@ public sealed class SubtitleHistory
             if (JsonSerializer.Deserialize<Stored>(File.ReadAllText(path), Json)?.Entries is not { } stored) return history;
             history.entries.AddRange(stored.Where(entry => entry is { Source: not null, Translation: not null })
                 .Take(history.Limit)
-                .Select(entry => entry));
+                .Select(entry => entry with { Source = Clip(entry.Source), Translation = Clip(entry.Translation) }));
             history.nextId = history.entries.Count == 0 ? 0 : history.entries.Max(entry => entry.Id) + 1;
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException or NotSupportedException or FormatException) { }
@@ -120,7 +120,14 @@ public sealed class SubtitleHistory
         File.Move(temporary, path, overwrite: true);
     }
 
-    private static string Clip(string text) => text.Length > MaxTextLength ? text[..MaxTextLength] : text;
+    private static string Clip(string text)
+    {
+        if (text.Length <= MaxTextLength) return text;
+        int length = MaxTextLength;
+        // Never split a valid UTF-16 surrogate pair (e.g. emoji in a subtitle).
+        if (char.IsHighSurrogate(text[length - 1]) && char.IsLowSurrogate(text[length])) length--;
+        return text[..length];
+    }
 
     /// <summary>
     /// Tarih saniyesine kadar ve UTC olarak yazılır ("2026-11-12T10:00:00Z"): Mac'in ISO 8601 okuyucusu kesirli saniyeyi

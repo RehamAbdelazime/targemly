@@ -26,35 +26,43 @@ public sealed class TranslationArchive : IDisposable
             Mode = SqliteOpenMode.ReadWriteCreate,
             Pooling = false,
         }.ToString());
-        connection.Open();
-        Execute("PRAGMA busy_timeout=1500");
-        Execute("PRAGMA journal_mode=WAL");
-        Execute("PRAGMA synchronous=FULL");
-        Execute("""
-            CREATE TABLE IF NOT EXISTS accepted_subtitles (
-                event_key TEXT PRIMARY KEY NOT NULL,
-                time_utc TEXT NOT NULL,
-                source TEXT NOT NULL,
-                translation TEXT NOT NULL,
-                origin TEXT NOT NULL
-            )
-            """);
-        Execute("CREATE TABLE IF NOT EXISTS archive_metadata (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)");
-        if (!string.IsNullOrWhiteSpace(legacyHistoryFile) && File.Exists(legacyHistoryFile))
+        try
         {
-            using var check = connection.CreateCommand();
-            check.CommandText = "SELECT value FROM archive_metadata WHERE name='initial_history_import'";
-            if (check.ExecuteScalar() is null)
+            connection.Open();
+            Execute("PRAGMA busy_timeout=1500");
+            Execute("PRAGMA journal_mode=WAL");
+            Execute("PRAGMA synchronous=FULL");
+            Execute("""
+                CREATE TABLE IF NOT EXISTS accepted_subtitles (
+                    event_key TEXT PRIMARY KEY NOT NULL,
+                    time_utc TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    translation TEXT NOT NULL,
+                    origin TEXT NOT NULL
+                )
+                """);
+            Execute("CREATE TABLE IF NOT EXISTS archive_metadata (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)");
+            if (!string.IsNullOrWhiteSpace(legacyHistoryFile) && File.Exists(legacyHistoryFile))
             {
-                // Corrupt legacy JSON must not prevent startup or new archival writes;
-                // the user's original file remains unchanged for recovery.
-                try
+                using var check = connection.CreateCommand();
+                check.CommandText = "SELECT value FROM archive_metadata WHERE name='initial_history_import'";
+                if (check.ExecuteScalar() is null)
                 {
-                    ImportLegacy(legacyHistoryFile);
-                    Execute("INSERT OR IGNORE INTO archive_metadata(name, value) VALUES ('initial_history_import', 'complete')");
+                    // Corrupt legacy JSON must not prevent startup or new archival writes;
+                    // the user's original file remains unchanged for recovery.
+                    try
+                    {
+                        ImportLegacy(legacyHistoryFile);
+                        Execute("INSERT OR IGNORE INTO archive_metadata(name, value) VALUES ('initial_history_import', 'complete')");
+                    }
+                    catch (JsonException) { /* leave marker absent: retry only if input is later repaired */ }
                 }
-                catch (JsonException) { /* leave marker absent: retry only if input is later repaired */ }
             }
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
         }
     }
 
@@ -70,7 +78,9 @@ public sealed class TranslationArchive : IDisposable
     {
         if (!File.Exists(historyFile)) return;
         using var json = JsonDocument.Parse(File.ReadAllText(historyFile));
-        if (!json.RootElement.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array) return;
+        if (json.RootElement.ValueKind != JsonValueKind.Object ||
+            !json.RootElement.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array)
+            throw new JsonException("Invalid legacy history structure.");
         lock (gate)
         {
             ThrowIfDisposed();

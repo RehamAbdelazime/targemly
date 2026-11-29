@@ -10,17 +10,39 @@ public sealed class Frame(byte[] pixels, int width, int height, int stride)
     public int Height { get; } = height;
     public int Stride { get; } = stride;
 
-    public static Frame Blank(int width, int height) => new(new byte[checked(width * height * 4)], width, height, checked(width * 4));
+    public static Frame Blank(int width, int height)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(width);
+        ArgumentOutOfRangeException.ThrowIfNegative(height);
+        int stride = checked(width * 4);
+        return new Frame(new byte[checked(stride * height)], width, height, stride);
+    }
+
+    /// <summary>Return this frame if already tightly packed, otherwise copy only the active pixels.</summary>
+    public Frame Packed()
+    {
+        int rowBytes = checked(Width * 4);
+        int length = checked(rowBytes * Height);
+        if (Stride == rowBytes && Pixels.Length == length) return this;
+        return Crop(0, 0, Width, Height);
+    }
 
     /// <summary>Yerel kodun verdiği tamponun kopyası (tampon yalnız geri çağrı süresince geçerlidir).</summary>
     public static unsafe Frame Copy(IntPtr bgra, int width, int height, int stride)
     {
-        var pixels = new byte[width * height * 4];
+        ArgumentOutOfRangeException.ThrowIfNegative(width);
+        ArgumentOutOfRangeException.ThrowIfNegative(height);
+        int rowBytes = checked(width * 4);
+        if (width == 0 || height == 0) return Blank(width, height);
+        if (bgra == IntPtr.Zero) throw new ArgumentNullException(nameof(bgra));
+        // Negative native strides are supported; their pointer refers to the first logical row.
+        if (Math.Abs((long)stride) < rowBytes) throw new ArgumentOutOfRangeException(nameof(stride));
+        var pixels = new byte[checked(rowBytes * height)];
         var source = (byte*)bgra;
         fixed (byte* target = pixels)
             for (var y = 0; y < height; y++)
-                Buffer.MemoryCopy(source + ((long)y * stride), target + ((long)y * width * 4), width * 4, width * 4);
-        return new Frame(pixels, width, height, width * 4);
+                Buffer.MemoryCopy(source + ((long)y * stride), target + ((long)y * rowBytes), rowBytes, rowBytes);
+        return new Frame(pixels, width, height, rowBytes);
     }
 
     public Frame Crop(int x, int y, int width, int height)

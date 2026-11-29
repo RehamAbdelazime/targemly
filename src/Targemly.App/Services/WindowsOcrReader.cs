@@ -57,7 +57,8 @@ public sealed class WindowsOcrReader : ITextReader
         if (image.Width < 40 || image.Height < 40 || image.Width > OcrEngine.MaxImageDimension || image.Height > OcrEngine.MaxImageDimension)
             return Reading.Empty;
         using var bitmap = new SoftwareBitmap(BitmapPixelFormat.Bgra8, image.Width, image.Height, BitmapAlphaMode.Premultiplied);
-        bitmap.CopyFromBuffer(image.Pixels.AsBuffer());
+        // WinRT expects packed BGRA rows, whereas Frame also supports padded stride.
+        bitmap.CopyFromBuffer(image.Packed().Pixels.AsBuffer());
         var result = engine.RecognizeAsync(bitmap).AsTask().GetAwaiter().GetResult();
         double width = image.Width, height = image.Height;
         var lines = result.Lines

@@ -63,10 +63,10 @@ public sealed class TranslationCache : IDisposable
     public static string FileFor(string directory, string engine, string source, string target) =>
         Path.Combine(directory, string.Join('-', new[] { $"v{FormatVersion}", engine, source, target }.Select(Safe)) + ".jsonl");
 
-    /// <summary>Shared production cache: 750-entry RAM LRU plus bounded SQLite storage.
+    /// <summary>Shared production cache: 750-entry RAM LRU plus lossless SQLite storage.
     /// Existing JSONL is migrated once, without changing its contextual keys.</summary>
     public static TranslationCache Shared(string directory, string engine, string source, string target) =>
-        Opened.GetOrAdd(FileFor(directory, engine, source, target),
+        Opened.GetOrAdd(Path.GetFullPath(FileFor(directory, engine, source, target)),
             file => new TranslationCache(file, engine, HybridMemoryLimit, HybridDiskLimit));
 
     public int Count
