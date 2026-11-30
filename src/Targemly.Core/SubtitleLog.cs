@@ -25,19 +25,23 @@ public static class SubtitleLog
     public static string DefaultPath =>
         Path.Combine(AppDataPaths.Data, "altyazi.log");
 
-    private static readonly BlockingCollection<(string? Path, string? Line, TaskCompletionSource<bool>? Done)> Queue = new(boundedCapacity: 2000);
+    private static readonly BlockingCollection<(string? Path, string? Line, TaskCompletionSource<bool>? Done, bool PreserveTrace)> Queue = new(boundedCapacity: 2000);
     private static readonly object Gate = new();
     private static string? file;
     private static bool writerStarted;
+    private static bool preserveTrace;
+    private static long sequence;
     private static readonly UTF8Encoding NoBom = new(false);
 
     public static bool IsEnabled { get { lock (Gate) return file is not null; } }
 
-    public static void Enable(string? path = null)
+    public static void Enable(string? path = null, bool preserveReplayTrace = false)
     {
         lock (Gate)
         {
             file = path ?? DefaultPath;
+            preserveTrace = preserveReplayTrace;
+            sequence = 0;
             if (writerStarted) return;
             writerStarted = true;
             new Thread(WriteLoop) { IsBackground = true, Name = "altyazi.log" }.Start();
@@ -52,12 +56,14 @@ public static class SubtitleLog
     }
 
     /// <summary>Bekleyen satırlar yazılana kadar bekler (testler ve kapanış için; en çok iki saniye).</summary>
-    public static void Flush()
+    public static void Flush() => TryFlush();
+
+    public static bool TryFlush()
     {
-        lock (Gate) if (!writerStarted) return;
+        lock (Gate) if (!writerStarted) return true;
         // A timed-out caller must not dispose a signal the writer will still use.
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (Queue.TryAdd((null, null, done))) done.Task.Wait(TimeSpan.FromSeconds(2));
+        return Queue.TryAdd((null, null, done, false)) && done.Task.Wait(TimeSpan.FromSeconds(2));
     }
 
     public static void Write(string line)
@@ -65,7 +71,11 @@ public static class SubtitleLog
         lock (Gate)
         {
             if (file is null) return;
-            Queue.TryAdd((file, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {line}\n", null));
+            // Increment before enqueue, so overload or a failed disk write is
+            // detectable as a sequence gap. Replay must not silently rotate
+            // away the beginning of the measured session.
+            var prefix = preserveTrace ? $"[seq={++sequence}] " : "";
+            Queue.TryAdd((file, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {prefix}{line}\n", null, preserveTrace));
         }
     }
 
@@ -87,7 +97,7 @@ public static class SubtitleLog
 
     private static void WriteLoop()
     {
-        foreach (var (path, line, done) in Queue.GetConsumingEnumerable())
+        foreach (var (path, line, done, keepTrace) in Queue.GetConsumingEnumerable())
         {
             if (done is not null)
             {
@@ -98,7 +108,7 @@ public static class SubtitleLog
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path!)!);
                 var bytes = NoBom.GetBytes(line!);
-                RotateIfNeeded(path!, bytes.Length);
+                if (!keepTrace) RotateIfNeeded(path!, bytes.Length);
                 using var stream = new FileStream(path!, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
                 stream.Write(bytes);
             }

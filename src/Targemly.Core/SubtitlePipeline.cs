@@ -739,6 +739,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         if (cleared is not null)
         {
             sender.Clear();
+            if (TraceObservations) Write($"trace clear: session={session}; tick={now()}; version={cleared.Version}");
             LiveDisplayChanged?.Invoke(cleared);
         }
     }
@@ -1237,7 +1238,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
         {
             var display = live.Publish(request, translated, origin, durationMs);
             if (TraceObservations)
-                Write(request, $"trace show: session={request.Session}; tick={now()}; capture={read.CapturedAt}; version={display.Version}; source={System.Text.Json.JsonSerializer.Serialize(request.Source)}; target={System.Text.Json.JsonSerializer.Serialize(translated)}");
+                Write(request, $"trace show: session={request.Session}; tick={now()}; capture={read.CapturedAt}; version={display.Version}; duration={durationMs}; source={System.Text.Json.JsonSerializer.Serialize(request.Source)}; target={System.Text.Json.JsonSerializer.Serialize(translated)}");
             LiveDisplayChanged?.Invoke(display);
         }
         return metrics;
@@ -1284,6 +1285,7 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
             {
                 var cleared = live.Reset(now());
                 sender.Clear();
+                if (TraceObservations) Write($"trace clear: session={session}; tick={now()}; version={cleared.Version}");
                 LiveDisplayChanged?.Invoke(cleared);
             }
             else if (reset == StabilizerAction.Clear) sender.Clear();

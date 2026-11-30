@@ -47,8 +47,22 @@ public static class Replay
             app.Shutdown(2);
             return;
         }
-        SubtitleLog.Enable(logPath);
-        SubtitleLog.Write($"replay start: engine=NanoLocal; video={Path.GetFileName(options.Video)}; start={options.Start:0.###}; length={options.Length:0.###}; clock={Environment.TickCount64}");
+        // Fingerprint the actual video, not its filename. A report cannot
+        // accidentally compare traces from two different game recordings.
+        string videoHash;
+        try
+        {
+            using var video = File.OpenRead(options.Video);
+            videoHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(video));
+            using var reserved = new FileStream(logPath, FileMode.CreateNew, FileAccess.Write);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            app.Shutdown(2);
+            return;
+        }
+        SubtitleLog.Enable(logPath, preserveReplayTrace: true);
+        SubtitleLog.Write(FormattableString.Invariant($"replay start: engine=NanoLocal; sha256={videoHash}; start={options.Start:0.###}; length={options.Length:0.###}; clock={Environment.TickCount64}"));
         var session = new VideoStreamSession(options);
         LiveServices.ReplayStream = () => session;
         var controller = new AppController(new LiveServices { HistoryFile = null }, new MemoryStore(), new MemorySettings(), new NoSleepGuard(),
@@ -80,7 +94,7 @@ public static class Replay
                 }
                 LiveServices.ReplayStream = null;
                 SubtitleLog.Write($"replay end: exit={exitCode}; clock={Environment.TickCount64}");
-                SubtitleLog.Flush();
+                if (!SubtitleLog.TryFlush()) exitCode = 1;
                 app.Shutdown(exitCode);
             }
         }
@@ -199,7 +213,7 @@ public static class Replay
                     if (count == 0) StateChanged?.Invoke(SessionState.Streaming);
                     // Correlate each delivered frame with the pipeline monotonic
                     // observation clock, not only a coarse wall-clock marker.
-                    SubtitleLog.Write($"replay frame: index={count}; media={options.Start + ((double)count / Fps):0.000}; capture={Environment.TickCount64}");
+                    SubtitleLog.Write(FormattableString.Invariant($"replay frame: index={count}; media={options.Start + ((double)count / Fps):0.000}; capture={Environment.TickCount64}"));
                     count++;
                     FrameReceived?.Invoke(new Frame(pixels, Width, Height, Width * 4));
                 }

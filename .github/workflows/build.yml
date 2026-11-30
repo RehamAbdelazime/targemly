@@ -50,6 +50,9 @@ jobs:
       - name: OBS overlay event synchronization
         shell: pwsh
         run: node tests/obs-overlay/synchronization.mjs
+      - name: Replay measurement regression checks
+        shell: pwsh
+        run: node tests/benchmark/replay-evaluator.mjs
       - name: Validate PowerShell script syntax
         shell: pwsh
         run: |
