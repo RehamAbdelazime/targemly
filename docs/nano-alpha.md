@@ -6,7 +6,7 @@ This is a developer alpha, not a release or a new training run. Targemly.exe def
 
 ## Build on the development Windows PC
 
-From a checkout of this branch, double-click Build-Portable.cmd. It packages Nano automatically when the verified model and Vulkan runtime are found at the existing default paths. Otherwise, open Translation settings and choose Install from existing files. The importer copies the baseline GGUF (SHA256 verified) and the previously trusted flat Vulkan runtime. A previous portable folder is preserved as a sibling backup; the fresh build has isolated data. For a separate explicit alpha build:
+From a checkout of this branch, double-click Build-Portable.cmd. It requires Nano in every full portable build. It checks the existing default model/runtime paths, then the current/previous local dist installation, and only if needed asks for the previous working Targemly.exe. It reuses the same verified model and installed runtime; no manual folder copying or retraining is required. Missing or invalid assets stop the build before previous output is changed. CI explicitly uses -AppOnly and labels that ZIP separately. The importer copies the baseline GGUF (SHA256 verified) and the previously trusted flat Vulkan runtime. A previous portable folder is preserved as a sibling backup; the fresh build has isolated data. For a separate explicit alpha build:
 
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_nano_alpha.ps1
 
