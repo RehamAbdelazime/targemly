@@ -883,6 +883,55 @@ await damagedPipeline.ProcessAsync(tinyFrame, fullRegion);
 await damagedPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
 Check(damagedTranslator.Sources.SequenceEqual(new[] { "Can I help?" }), "Corrected OCR is still eligible for translation");
 
+// Replay the full-sentence growth pattern observed at 01:08:49–54.
+// A completed sentence remains visible as a valid prefix of later dialogue;
+// the next owner replaces it atomically, without hide/show flicker.
+long growingClock = 0;
+var growingReader = new AuditReader { Text = "Nah, he was ok." };
+var growingSender = new AuditSender();
+var growingTranslator = new RecordingAuditTranslator();
+var growingPipeline = new SubtitlePipeline(growingReader, growingTranslator, growingSender,
+    clock: () => growingClock, synchronizeWithVisibleText: true)
+{
+    AdaptiveProgressiveText = true, RequireFreshOcrConfirmation = true, PreferCurrentSubtitle = true
+};
+await growingPipeline.ProcessAsync(tinyFrame, fullRegion);
+await growingPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(growingSender.Sent == 1, "Initial complete sentence displayed");
+growingClock = 100;
+growingReader.Text = "Nah, he was ok. I actually saw him";
+await growingPipeline.ProcessAsync(tinyFrame, fullRegion);
+growingClock = 200;
+await growingPipeline.ProcessAsync(tinyFrame, fullRegion);
+Check(growingSender.Cleared == 0 && growingSender.Sent == 1, "Growing continuation does not retire displayed complete prefix");
+growingClock = 250;
+growingReader.Text = "Nah, he was ok. I actually saw him whoop shoplifters with it.";
+await growingPipeline.ProcessAsync(tinyFrame, fullRegion);
+await growingPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(growingSender.Cleared == 0 && growingSender.Sent == 2 &&
+    growingTranslator.Sources.Last() == growingReader.Text, "Completed continuation replaces without intermediate clear");
+growingClock = 500;
+growingReader.Text = "My dad gave it to me.";
+await growingPipeline.ProcessAsync(tinyFrame, fullRegion);
+await growingPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(growingSender.Cleared == 1 && growingSender.Sent == 3, "Different dialogue retires prior display");
+Check(!TextMatch.ContainsCompletedPrefix("I can stay here.", "I can"), "Unfinished prefix is not safe to carry");
+Check(!TextMatch.ContainsCompletedPrefix("I can't stay here.", "I can."), "Negation is not a completed prefix");
+
+// A failed inference on a carried display must revoke it; a blank after
+// ForgetSent cannot otherwise identify that it still owns a visible result.
+var failingReader = new AuditReader { Text = "Nah, he was ok." };
+var failingSender = new AuditSender();
+var failingTranslator = new FailSecondAuditTranslator();
+var failingPipeline = new SubtitlePipeline(failingReader, failingTranslator, failingSender,
+    synchronizeWithVisibleText: true) { AdaptiveProgressiveText = true, RequireFreshOcrConfirmation = true };
+await failingPipeline.ProcessAsync(tinyFrame, fullRegion);
+await failingPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+failingReader.Text = "Nah, he was ok. I actually saw him whoop shoplifters with it.";
+await failingPipeline.ProcessAsync(tinyFrame, fullRegion);
+await failingPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+Check(failingSender.Sent == 1 && failingSender.Cleared == 1, "Failed replacement retires carried display");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader
@@ -997,4 +1046,12 @@ sealed class ContextAuditTranslator : ITextTranslator, IDeferredDialogueTranslat
     public void EnableDisplayedOnlyContext() { }
     public void CommitAcceptedDialogue(string text, string translation, string? speaker) => Accepted.Add(text);
     public void ResetDialogueContext() { Resets++; Accepted.Clear(); }
+}
+
+sealed class FailSecondAuditTranslator : ITextTranslator
+{
+    private int calls;
+    public Task<string> TranslateAsync(string text, CancellationToken cancellationToken = default) =>
+        ++calls == 1 ? Task.FromResult("لأ، كان كويس") :
+        Task.FromException<string>(new TranslatorException(TranslatorStatus.EngineFailed));
 }

@@ -719,14 +719,14 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     /// <summary>Ekrandaki satır kalktı (ya da yerine başkası geldi); çevirisi sürüyorsa ne zaman kalktığı not edilir.</summary>
     // Caller holds gate. A source retirement is independent of translation
     // completion, and no obsolete queued request may keep the engine occupied.
-    private void RetireLiveOwner()
+    private void RetireLiveOwner(bool preserveCompletedPrefix = false)
     {
         if (deferredLiveResult is { } deferred)
             Write(deferred.Request, "publication discarded: source retired during uncertainty");
         deferredLiveResult = null;
         liveEvidenceUncertain = false;
         var retiring = live.Current;
-        var cleared = live.Retire(now());
+        var cleared = live.Retire(now(), preserveCompletedPrefix);
         if (TraceObservations && retiring is not null)
             Write(retiring, $"trace retire: session={retiring.Session}; tick={now()}; displayed={cleared is not null}");
         pending.Clear("skipped: live source retired", Write);
@@ -747,7 +747,15 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     {
         // The accepted source owns visibility before any garbage check,
         // cache lookup, inference, or queue operation.
-        if (live.Current is not null) RetireLiveOwner();
+        if (live.Current is { } current)
+        {
+            bool carry = !restoring && live.Displayed is { } shown &&
+                TextMatch.ContainsCompletedPrefix(source, current.Source) &&
+                TextMatch.ContainsCompletedPrefix(source, shown.Request.Source) &&
+                IsGarbage?.Invoke(source) != true;
+            if (carry) Write(current, "display retained: completed prefix still visible in new source");
+            RetireLiveOwner(carry);
+        }
         var recalled = restoring ? live.RecallImmediatelyRetired(source) : null;
         var speculativeRead = speculation is { } early && early.Matches(source, session) ? early.Read : (SubtitleReadInfo?)null;
         var request = new SubtitleRequest(++lastRequested, source, box, session)
@@ -870,7 +878,8 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
     {
         if (LastPair is not { } shown) return false;
         if (TextMatch.IsRevision(source, shown.Source) ||
-            (AdaptiveProgressiveText && TextMatch.IsProgressiveExtension(source, shown.Source))) return true;
+            (AdaptiveProgressiveText && (TextMatch.IsProgressiveExtension(source, shown.Source) ||
+             TextMatch.ContainsCompletedPrefix(source, shown.Source)))) return true;
         // Önce adsız okunup sonra konuşmacı adıyla gelen satır aynı satırın düzelmiş hâlidir ("I know!" ardından
         // "Ganke: I know!"): TV'de öncekinin üstüne yığılmaz, yerine geçer.
         return source.Split('\n').Length == 1 && WithoutSpeaker(source) is { } bare &&
@@ -1076,7 +1085,14 @@ public sealed class SubtitlePipeline(ITextReader reader, ITextTranslator transla
                 Write(request, $"hata ({now() - started} ms): {(error as TranslatorException)?.Status.ToString() ?? error.GetType().Name}{retry}");
                 // Model eksikse ya da geçici bir hata olduysa satır ekranda kaldıkça (saniyede en çok bir kez) yeniden denenir.
                 LastError = (error as TranslatorException)?.Status;
-                if (OwnsCurrent(request)) stabilizer.ForgetSent();
+                if (OwnsCurrent(request))
+                {
+                    // ForgetSent removes the stabilizer's visibility baseline.
+                    // Retire ownership first so a carried display cannot become
+                    // an orphan on inference failure and subsequent blank OCR.
+                    if (UsesLiveOwnership) RetireLiveOwner();
+                    stabilizer.ForgetSent();
+                }
             }
             TranslationResult?.Invoke(LastError);
             return;

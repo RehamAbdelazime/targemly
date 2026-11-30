@@ -146,6 +146,18 @@ public static class TextMatch
     /// Unlike fuzzy similarity, this recognizes T -> TV and dad' -> dad's TV.
     /// Completed sentences are not treated as progressive prefixes of new dialogue.
     /// </summary>
+    internal static bool ContainsCompletedPrefix(string newer, string older)
+    {
+        // Only carry an already translated complete sentence, not an unfinished
+        // fragment whose meaning could reverse as the game reveals more words.
+        if (!SubtitleStabilizer.EndsSentence(older)) return false;
+        static string Flat(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var prefix = Flat(older);
+        var next = Flat(newer);
+        return prefix.Length > 0 && next.Length > prefix.Length &&
+            next.StartsWith(prefix + " ", StringComparison.Ordinal);
+    }
+
     internal static bool IsProgressiveExtension(string newer, string older)
     {
         if (SubtitleStabilizer.EndsSentence(older)) return false;

@@ -274,6 +274,7 @@ public sealed class SubtitleStabilizer(double similarity = 0.85, int stableFrame
             // decision; do not keep old work alive until the new line settles.
             if (AdaptiveProgressiveText && sentRaw.Length > 0 && freshObservation &&
                 candidateCount >= stableFrames && !garbled && LooksClean(rawText) &&
+                !TextMatch.ContainsCompletedPrefix(rawText, sentRaw) &&
                 (extendsSent || cleanConflict || !TextMatch.IsWorseReread(rawText, sentRaw)))
             {
                 LeaveScreen(time);

@@ -20,7 +20,8 @@ internal sealed class LiveSubtitleLifecycle
     private Published? immediatelyRetired;
 
     public bool Owns(SubtitleRequest request) => ReferenceEquals(Current, request) && !request.Superseded;
-    public bool CanPublish(SubtitleRequest request) => Owns(request) && Displayed is null;
+    public bool CanPublish(SubtitleRequest request) => Owns(request) &&
+        (Displayed is null || !ReferenceEquals(Displayed.Request, request));
     public bool IsCurrentDisplay(long version) => version == displayVersion;
 
     public Published? RecallImmediatelyRetired(string source) =>
@@ -40,13 +41,17 @@ internal sealed class LiveSubtitleLifecycle
         return new(++displayVersion, translation, request.Box, durationMs);
     }
 
-    public LiveSubtitleDisplay? Retire(long now)
+    public LiveSubtitleDisplay? Retire(long now, bool preserveCompletedPrefix = false)
     {
         if (Current is not { } previous) return null;
         previous.LeftAt ??= now;
         previous.Superseded = true;
-        immediatelyRetired = Displayed;
+        immediatelyRetired = Displayed is { } shown && ReferenceEquals(shown.Request, previous) ? shown : null;
         Current = null;
+        // The caller has proved that the already displayed complete text
+        // remains a literal prefix of the newly confirmed source. Its result
+        // stays visible until the new owner publishes or is retired.
+        if (preserveCompletedPrefix && Displayed is not null) return null;
         Displayed = null;
         return new(++displayVersion, null, null, 0);
     }
