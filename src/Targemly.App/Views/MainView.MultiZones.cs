@@ -113,6 +113,7 @@ public partial class MainView
             Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center });
         body.Children.Add(positionRow);
+        body.Children.Add(CreateZoneAppearanceEditor(slot, config));
 
         var controls = new WrapPanel { Margin = new Thickness(0, 0, 0, 7) };
         var selectArea = ZoneButton("Draw OCR area");
@@ -153,6 +154,77 @@ public partial class MainView
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
             Margin = new Thickness(0, 0, 0, 12),
         };
+    }
+
+    private FrameworkElement CreateZoneAppearanceEditor(int slot, LiveZoneSettings config)
+    {
+        var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var style = config.EffectiveAppearance;
+        void Change(Func<ZoneAppearance, ZoneAppearance> change) =>
+            SaveLiveZone(slot, z => z with { Appearance = change(z.EffectiveAppearance) });
+
+        var row = new WrapPanel();
+        var size = new Slider { Minimum = 12, Maximum = 96, TickFrequency = 1, IsSnapToTickEnabled = true,
+            Width = 120, Value = style.FontSize, VerticalAlignment = VerticalAlignment.Center };
+        var sizeLabel = new TextBlock { Text = $"{UiText.L("Font size")} {style.FontSize}px", MinWidth = 110,
+            VerticalAlignment = VerticalAlignment.Center };
+        size.ValueChanged += (_, e) =>
+        {
+            int val = (int)Math.Round(e.NewValue);
+            sizeLabel.Text = $"{UiText.L("Font size")} {val}px";
+            Change(s => s with { FontSize = val });
+        };
+        row.Children.Add(sizeLabel);
+        row.Children.Add(size);
+        var bg = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 1, IsSnapToTickEnabled = true,
+            Width = 120, Value = style.Background, VerticalAlignment = VerticalAlignment.Center };
+        var bgLabel = new TextBlock { Text = $"{UiText.L("Background")} {style.Background}%", MinWidth = 125,
+            Margin = new Thickness(16,0,0,0), VerticalAlignment = VerticalAlignment.Center };
+        bg.ValueChanged += (_, e) =>
+        {
+            int val = (int)Math.Round(e.NewValue);
+            bgLabel.Text = $"{UiText.L("Background")} {val}%";
+            Change(s => s with { Background = val });
+        };
+        row.Children.Add(bgLabel);
+        row.Children.Add(bg);
+        panel.Children.Add(new TextBlock { Text = UiText.L("Zone appearance (OBS)"), FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0,8,0,5) });
+        panel.Children.Add(row);
+
+        var options = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var color = new ComboBox { Width = 120, MinHeight = 34, Margin = new Thickness(0,0,12,0),
+            ToolTip = UiText.L("Text color") };
+        foreach (var value in Enum.GetValues<SubtitleTextColor>())
+            color.Items.Add(new ComboBoxItem { Tag = value, Content = UiText.L(value.ToString()), IsSelected = value == style.TextColor });
+        color.SelectionChanged += (_, _) =>
+        {
+            if (color.SelectedItem is ComboBoxItem { Tag: SubtitleTextColor value }) Change(s => s with { TextColor = value });
+        };
+        options.Children.Add(color);
+        var align = new ComboBox { Width = 120, MinHeight = 34, Margin = new Thickness(0,0,12,0),
+            ToolTip = UiText.L("Alignment") };
+        foreach (var value in Enum.GetValues<ZoneTextAlignment>())
+            align.Items.Add(new ComboBoxItem { Tag = value, Content = UiText.L(value.ToString()), IsSelected = value == style.Alignment });
+        align.SelectionChanged += (_, _) =>
+        {
+            if (align.SelectedItem is ComboBoxItem { Tag: ZoneTextAlignment value }) Change(s => s with { Alignment = value });
+        };
+        options.Children.Add(align);
+        var bold = new CheckBox { Content = UiText.L("Bold"), IsChecked = style.Bold,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,0,12,0) };
+        bold.Checked += (_, _) => Change(s => s with { Bold = true });
+        bold.Unchecked += (_, _) => Change(s => s with { Bold = false });
+        options.Children.Add(bold);
+        var reset = ZoneButton("Reset zone style");
+        reset.Click += (_, _) =>
+        {
+            SaveLiveZone(slot, z => z with { Appearance = null });
+            RefreshLiveZoneEditor();
+        };
+        options.Children.Add(reset);
+        panel.Children.Add(options);
+        return panel;
     }
 
     private static string AreaText(CropRegion region) =>

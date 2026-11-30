@@ -61,6 +61,27 @@
   var currentBox = null;
   var zoneLayer = document.getElementById('zone-layer');
   var zoneTimers = Object.create(null);
+  var zoneStyles = Object.create(null);
+  function applyZoneStyle(node, id) {
+    var style = zoneStyles[id];
+    var notification = node.className.includes('notification');
+    var mission = node.className.includes('mission');
+    node.style.fontSize = style ? (Math.max(12, Math.min(96, Number(style.fontSize))) / 1080 * 100) + 'vh'
+      : (notification ? '2.6vh' : '3vh');
+    node.style.background = style ? 'rgba(0,0,0,' + Math.max(0, Math.min(100, Number(style.background))) / 100 + ')' : '';
+    node.style.fontWeight = style ? (style.bold ? '600' : '400') : '';
+    node.style.color = style ? (TEXT_COLORS[style.textColor] || '#fff') : '';
+    node.style.textAlign = style && ['left','center','right'].includes(style.alignment)
+      ? style.alignment : (notification || mission ? 'right' : 'center');
+  }
+  function setZoneStyle(data) {
+    var id = Number(data.slot);
+    if (![2,3,4].includes(id)) return;
+    if (data.reset) delete zoneStyles[id];
+    else zoneStyles[id] = data;
+    var node = document.getElementById('zone-' + id);
+    if (node) applyZoneStyle(node, id);
+  }
   function clearZone(id) {
     id = Number(id);
     if (id < 2 || id > 4) return;
@@ -87,7 +108,7 @@
     node.style.top = Math.max(0, Math.min(100, Number(b.top) * 100)) + '%';
     node.style.width = Math.max(5, Math.min(100, (Number(b.right) - Number(b.left)) * 100)) + '%';
     node.style.maxHeight = Math.max(22, Math.min(90, (1 - Number(b.top)) * 100)) + '%';
-    node.style.fontSize = (data.kind === 'Notification' ? '2.6vh' : '3vh');
+    applyZoneStyle(node, id);
     if (!data.text) { clearZone(id); return; }
     zoneTimers[id] = setTimeout(function () { clearZone(id); }, Math.max(1200, Number(data.duration) || 7000));
   }
@@ -253,6 +274,8 @@
   events.addEventListener('open', function () {
     subtitleRevision = -1; // the server may have restarted
     hide();
+    clearZones();
+    zoneStyles = Object.create(null);
   });
   events.addEventListener('error', hide);
   events.addEventListener('subtitle', function (e) {
@@ -278,6 +301,7 @@
       traceDisplay('clear', d.revision, Date.now());
     } catch (err) {}
   });
+  events.addEventListener('zone-style', function(e) { try { setZoneStyle(JSON.parse(e.data)); } catch(err) {} });
   events.addEventListener('zone', function(e) { try { showZone(JSON.parse(e.data)); } catch(err) {} });
   events.addEventListener('zone-clear', function(e) { try { clearZone(JSON.parse(e.data).slot); } catch(err) {} });
   events.addEventListener('zones-clear', clearZones);

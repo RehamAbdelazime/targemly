@@ -174,8 +174,17 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
                 Changed(nameof(NanoLocalEnabled));
             }
             if (old.Style != value.Style) server.SendStyle(value.Style);
-            if (isRunning && !ReferenceEquals(old.LiveZones, value.LiveZones))
-                RebuildLiveZones();
+            if (!ReferenceEquals(old.LiveZones, value.LiveZones))
+            {
+                SyncZoneStyles();
+                // Appearance changes are pure rendering updates. Do not
+                // cancel translation, clear a zone or reset OCR state.
+                var before = old.LiveZones ?? LiveZoneSettings.Defaults();
+                var after = value.LiveZones ?? LiveZoneSettings.Defaults();
+                if (isRunning && !before.Select(x => x with { Appearance = null })
+                    .SequenceEqual(after.Select(x => x with { Appearance = null })))
+                    RebuildLiveZones();
+            }
             if (isRunning && (old.SourceLanguage != value.SourceLanguage || old.TargetLanguage != value.TargetLanguage
                               || old.OnlineTranslation != value.OnlineTranslation || old.Engine != value.Engine))
             {
@@ -235,6 +244,7 @@ public sealed partial class AppController : INotifyPropertyChanged, IDisposable
     public void SyncStyle()
     {
         server.SendStyle(settings.Style);
+        SyncZoneStyles();
     }
 
     public void SendTestSubtitle()

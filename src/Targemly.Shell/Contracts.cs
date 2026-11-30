@@ -58,6 +58,12 @@ public sealed record LiveZoneSettings
     public CropRegion Region { get; init; } = new(0.12, 0.34, 0.65, 0.96);
     public LiveZonePlacement Placement { get; init; } = LiveZonePlacement.FollowOriginal;
     public CropRegion OutputRegion { get; init; } = new(0.10, 0.24, 0.61, 0.96);
+    // Null preserves the original kind-specific OBS appearance for existing settings.
+    public ZoneAppearance? Appearance { get; init; }
+    [JsonIgnore]
+    public ZoneAppearance EffectiveAppearance => Appearance ?? new(
+        FontSize: Kind == LiveZoneKind.Notification ? 28 : 32,
+        Alignment: Kind == LiveZoneKind.Other ? ZoneTextAlignment.Center : ZoneTextAlignment.Right);
 
     public static List<LiveZoneSettings> Defaults() =>
     [
@@ -83,6 +89,7 @@ public sealed record LiveZoneSettings
             Name = string.IsNullOrWhiteSpace(value.Name) ? defaults.Name : value.Name.Trim()[..Math.Min(40, value.Name.Trim().Length)],
             Region = IsValid(value.Region) ? value.Region : defaults.Region,
             OutputRegion = IsValid(value.OutputRegion) ? value.OutputRegion : defaults.OutputRegion,
+            Appearance = value.Appearance is null ? null : ZoneAppearance.Safe(value.Appearance),
         };
     }
 }

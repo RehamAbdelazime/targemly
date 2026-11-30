@@ -53,6 +53,23 @@ public enum SubtitleTextColor
     Orange,
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<ZoneTextAlignment>))]
+public enum ZoneTextAlignment { Left, Center, Right }
+
+/// <summary>Appearance only; zone geometry and timing are independent.</summary>
+public sealed record ZoneAppearance(int FontSize = 32, int Background = 82,
+    bool Bold = true, SubtitleTextColor TextColor = SubtitleTextColor.White,
+    ZoneTextAlignment Alignment = ZoneTextAlignment.Center)
+{
+    public static ZoneAppearance Safe(ZoneAppearance value) => value with
+    {
+        FontSize = Math.Clamp(value.FontSize, 12, 96),
+        Background = Math.Clamp(value.Background, 0, 100),
+        TextColor = Enum.IsDefined(value.TextColor) ? value.TextColor : SubtitleTextColor.White,
+        Alignment = Enum.IsDefined(value.Alignment) ? value.Alignment : ZoneTextAlignment.Center
+    };
+}
+
 /// <summary>Altyazıları TV'ye ileten taraf (gerçekte <see cref="SubtitleServer"/>).</summary>
 public interface ISubtitleSender
 {
@@ -116,6 +133,7 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
     private Timer? pingTimer;
     private SubtitleStyle? lastStyle;
     private readonly Dictionary<int, (long ExpiresAt, SortedDictionary<string, object> Payload)> activeZoneEvents = [];
+    private readonly Dictionary<int, ZoneAppearance> zoneStyles = [];
     /// <summary>GET ile verilen dosyalar: dublaj sesleri ve seslendirme modelinin ses örnekleri.</summary>
 
     /// <summary>Number of OBS/browser overlay connections changed.</summary>
@@ -279,6 +297,40 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             activeZoneEvents[slot] = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + duration, payload);
             Broadcast(Frame("zone", payload));
         }
+    }
+
+    public void SendZoneStyle(int slot, ZoneAppearance? appearance)
+    {
+        if (slot is < 2 or > 4) return;
+        lock (gate)
+        {
+            if (appearance is null)
+            {
+                if (!zoneStyles.Remove(slot)) return;
+            }
+            else
+            {
+                appearance = ZoneAppearance.Safe(appearance);
+                if (zoneStyles.TryGetValue(slot, out var old) && old == appearance) return;
+                zoneStyles[slot] = appearance;
+            }
+            Broadcast(ZoneStyleFrame(slot, appearance));
+        }
+    }
+
+    private static string ZoneStyleFrame(int slot, ZoneAppearance? appearance)
+    {
+        var payload = new SortedDictionary<string, object> { ["slot"] = slot };
+        if (appearance is not null)
+        {
+            payload["fontSize"] = appearance.FontSize;
+            payload["background"] = appearance.Background;
+            payload["bold"] = appearance.Bold;
+            payload["textColor"] = appearance.TextColor.ToString().ToLowerInvariant();
+            payload["alignment"] = appearance.Alignment.ToString().ToLowerInvariant();
+        }
+        else payload["reset"] = true;
+        return Frame("zone-style", payload);
     }
 
     public void ClearZone(int slot)
@@ -457,6 +509,8 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
                 return;
             }
             if (lastStyle is { } style) head.Append(StyleFrame(style));
+            foreach (var entry in zoneStyles.OrderBy(item => item.Key))
+                head.Append(ZoneStyleFrame(entry.Key, entry.Value));
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (var entry in activeZoneEvents.OrderBy(item => item.Key))
                 if (entry.Value.ExpiresAt > now)

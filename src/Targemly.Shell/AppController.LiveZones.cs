@@ -22,8 +22,15 @@ public sealed partial class AppController
         if (lastFrame is { } frame) liveZones?.RequestNow(slot, frame);
     }
 
+    private void SyncZoneStyles()
+    {
+        foreach (var slot in new[] { 2, 3, 4 })
+            server.SendZoneStyle(slot, ConfiguredLiveZones.FirstOrDefault(x => x.Slot == slot)?.Appearance);
+    }
+
     private void RebuildLiveZones()
     {
+        SyncZoneStyles();
         liveZones?.Dispose();
         liveZones = null;
         var configured = settings.LiveZones ?? LiveZoneSettings.Defaults();
