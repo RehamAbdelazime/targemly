@@ -166,15 +166,9 @@ try {
         Write-Host 'Bundling verified Nano Local V1 Epoch 2...'
         $nanoDir = Join-Path $portable 'nano'
         $runtimeDir = Join-Path $nanoDir 'runtime'
-        New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
-        # Only the runtime binaries and license notices are portable assets.
-        foreach ($item in Get-ChildItem -LiteralPath $NanoRuntime -File) {
-            if ($item.Name -eq 'llama-server.exe' -or $item.Extension -eq '.dll' -or
-                $item.Name -match '^(LICENSE|NOTICE)') {
-                if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Runtime file is a link; refusing to package.' }
-                Copy-Item -LiteralPath $item.FullName -Destination $runtimeDir
-            }
-        }
+        New-Item -ItemType Directory -Path $nanoDir -Force | Out-Null
+        # Preserve the entire previously working runtime exactly as before.
+        Copy-Item -LiteralPath $NanoRuntime -Destination $runtimeDir -Recurse
         Copy-Item -LiteralPath $NanoModel -Destination (Join-Path $nanoDir 'model.gguf')
         if ((Get-FileHash -LiteralPath (Join-Path $nanoDir 'model.gguf') -Algorithm SHA256).Hash -ne $expectedNanoHash) { throw 'Nano model copy failed checksum.' }
         if (-not (Test-Path -LiteralPath (Join-Path $runtimeDir 'llama-server.exe') -PathType Leaf)) { throw 'Nano runtime copy failed.' }

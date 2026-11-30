@@ -62,6 +62,30 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors) | Out-Null
             if ($parseErrors.Count -gt 0) { throw "$($file.Name): $($parseErrors -join '; ')" }
           }
+      - name: Reject missing Nano before modifying full output
+        shell: pwsh
+        run: |
+          $folder = 'dist/Targemly-Portable-win-x64'
+          $zip = 'dist/Targemly-Portable-win-x64.zip'
+          New-Item -ItemType Directory -Path $folder -Force | Out-Null
+          Set-Content -LiteralPath "$folder/preserve-test.txt" -Value 'previous folder'
+          Set-Content -LiteralPath $zip -Value 'previous zip'
+          $before = (Get-FileHash -LiteralPath $zip).Hash
+          try {
+            # Use Windows PowerShell 5.1, the same host as Build-Portable.cmd.
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_portable.ps1 -RequireNano -NanoModel "$env:RUNNER_TEMP/missing-nano.gguf" -NanoRuntime "$env:RUNNER_TEMP/missing-runtime"
+            if ($LASTEXITCODE -eq 0) { throw 'Missing Nano must fail a full build.' }
+            if (-not (Test-Path "$folder/preserve-test.txt") -or (Get-FileHash -LiteralPath $zip).Hash -ne $before) {
+              throw 'Existing full output changed on missing assets.'
+            }
+            if (-not (Select-String -LiteralPath build.log -SimpleMatch 'Explicit Nano model/runtime path is missing.')) {
+              throw 'Expected Nano preflight diagnostic not found.'
+            }
+            $global:LASTEXITCODE = 0
+          } finally {
+            Remove-Item -LiteralPath $folder -Recurse -Force
+            Remove-Item -LiteralPath $zip -Force
+          }
       - name: Build app-only Windows x64 (CI has no model assets)
         shell: pwsh
         run: ./scripts/build_portable.ps1 -AppOnly
