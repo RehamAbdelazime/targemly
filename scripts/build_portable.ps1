@@ -1,9 +1,8 @@
 param(
-    [string]$NanoModel = "$env:USERPROFILE\Downloads\Targemly-Nano-Export-Test\Nano-Models\Targemly-Nano-V1-epoch-02-Q4_K_M.gguf",
-    [string]$NanoRuntime = "$env:LOCALAPPDATA\Targemly-Nano-Lab\runtime-vulkan",
+    [string]$NanoModel,
+    [string]$NanoRuntime,
     [switch]$RequireNano,
-    [switch]$AppOnly,
-    [switch]$PickExistingNano
+    [switch]$AppOnly
 )
 # Resolve the project folder from this script's own location.
 # Never pass a CMD path ending with \ before a closing quote as a command-line
@@ -16,17 +15,8 @@ $log = Join-Path $root 'build.log'
 $transcriptStarted = $false
 $success = $false
 
-# Keep all Nano files from a single previously installed runtime directory.
-# Never search arbitrary executables on the machine or download a replacement.
-function Find-InstalledNano([string]$Folder) {
-    $model = Join-Path $Folder 'nano\model.gguf'
-    $runtime = Join-Path $Folder 'nano\runtime'
-    if ((Test-Path -LiteralPath $model -PathType Leaf) -and
-        (Test-Path -LiteralPath (Join-Path $runtime 'llama-server.exe') -PathType Leaf)) {
-        return @{ Model = $model; Runtime = $runtime; DeviceFile = (Join-Path $Folder 'nano\device.txt') }
-    }
-    return $null
-}
+. (Join-Path $PSScriptRoot 'Resolve-NanoRelease.ps1')
+$nanoWork = $null
 
 try {
     Start-Transcript -Path $log -Force | Out-Null
@@ -54,56 +44,38 @@ try {
     $portable = Join-Path $dist $portableName
     $zip = Join-Path $dist ($portableName + '.zip')
 
-    # Resolve and verify the assets BEFORE moving/deleting any previous output.
-    # Local full builds must always contain the trained model. Only the explicit
-    # CI AppOnly mode may omit it.
-    $expectedNanoHash = 'E12058621C3BF274A6EB7C9A67B9CAE8A7F33C9C1122BE3ED9FC6FA6EB2334A0'
+    # Resolve the pinned assets before touching the last successful build.
     $device = 'Vulkan0'
     if (-not $AppOnly) {
-        $modelFound = Test-Path -LiteralPath $NanoModel -PathType Leaf
-        $runtimeFound = Test-Path -LiteralPath (Join-Path $NanoRuntime 'llama-server.exe') -PathType Leaf
-        Write-Host "Nano default/explicit model: $NanoModel (exists=$modelFound)"
-        Write-Host "Nano default/explicit runtime: $NanoRuntime (exists=$runtimeFound)"
-        if (-not ($modelFound -and $runtimeFound)) {
-            # An explicitly requested missing path must not silently select
-            # other assets. For the ordinary CMD build, reuse the prior package.
-            if ($PSBoundParameters.ContainsKey('NanoModel') -or $PSBoundParameters.ContainsKey('NanoRuntime')) {
+        $pin = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'nano-release.lock.json') -Raw | ConvertFrom-Json
+        $expectedNanoHash = $pin.modelSha256
+        if ($PSBoundParameters.ContainsKey('NanoModel') -or $PSBoundParameters.ContainsKey('NanoRuntime')) {
+            if (-not $NanoModel -or -not $NanoRuntime -or
+                -not (Test-Path -LiteralPath $NanoModel -PathType Leaf) -or
+                -not (Test-Path -LiteralPath (Join-Path $NanoRuntime 'llama-server.exe') -PathType Leaf)) {
                 throw 'Explicit Nano model/runtime path is missing.'
             }
-            $installed = Find-InstalledNano $portable
-            if (-not $installed -and (Test-Path -LiteralPath $dist -PathType Container)) {
-                foreach ($prior in (Get-ChildItem -LiteralPath $dist -Directory -Filter ($portableName + '-previous-*') | Sort-Object LastWriteTime -Descending)) {
-                    $installed = Find-InstalledNano $prior.FullName
-                    if ($installed) { break }
-                }
+            $NanoModel = (Resolve-Path -LiteralPath $NanoModel).ProviderPath
+            $NanoRuntime = (Resolve-Path -LiteralPath $NanoRuntime).ProviderPath
+            if ((Get-FileHash -LiteralPath $NanoModel -Algorithm SHA256).Hash -ne $expectedNanoHash -or
+                (Get-FileHash -LiteralPath (Join-Path $NanoRuntime 'llama-server.exe') -Algorithm SHA256).Hash -ne $pin.runtimeSha256) {
+                throw 'Explicit Nano model/runtime differs from the pinned baseline.'
             }
-            if (-not $installed -and $PickExistingNano) {
-                Add-Type -AssemblyName System.Windows.Forms
-                $picker = New-Object System.Windows.Forms.OpenFileDialog
-                try {
-                    $picker.Title = 'Choose your previous working Targemly.exe (with Nano installed)'
-                    $picker.Filter = 'Targemly executable|Targemly.exe'
-                    if ($picker.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
-                        throw 'Cancelled: previous output was not changed.'
-                    }
-                    $installed = Find-InstalledNano (Split-Path -Parent $picker.FileName)
-                } finally { $picker.Dispose() }
-            }
-            if (-not $installed) { throw 'Nano assets missing. Select the previous working Targemly folder or provide -NanoModel and -NanoRuntime. No full build was created.' }
+        } else {
+            $cacheRoot = Join-Path $env:LOCALAPPDATA ('Targemly\NanoCache\' + $pin.tag)
+            $nanoWork = Join-Path $cacheRoot ('work-' + [Guid]::NewGuid().ToString('N'))
+            $installed = Resolve-NanoRelease $pin $cacheRoot $nanoWork
             $NanoModel = $installed.Model
             $NanoRuntime = $installed.Runtime
-            if (Test-Path -LiteralPath $installed.DeviceFile -PathType Leaf) {
-                $savedDevice = (Get-Content -LiteralPath $installed.DeviceFile -Raw).Trim()
-                if ($savedDevice -match '^Vulkan[0-9]+$') { $device = $savedDevice }
-            }
-            Write-Host 'Reusing Nano from a previous portable installation.'
+            $device = $installed.Device
         }
-        $NanoModel = (Resolve-Path -LiteralPath $NanoModel).ProviderPath
-        $NanoRuntime = (Resolve-Path -LiteralPath $NanoRuntime).ProviderPath
-        Write-Host "Selected Nano model: $NanoModel"
-        Write-Host "Selected Nano runtime: $NanoRuntime"
-        if ((Get-FileHash -LiteralPath $NanoModel -Algorithm SHA256).Hash -ne $expectedNanoHash) {
-            throw 'Nano model SHA256 does not match the verified baseline. Previous output was not changed.'
+        Write-Host "Selected Nano release: $($pin.tag)"
+        # An explicit override is allowed for developers, but not from the
+        # publish folder that is about to be deleted.
+        $publishPrefix = $publish.TrimEnd('\') + '\'
+        if ($NanoModel.StartsWith($publishPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+            $NanoRuntime.StartsWith($publishPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Explicit Nano assets cannot be located in the transient publish folder.'
         }
     }
 
@@ -171,7 +143,7 @@ try {
         Copy-Item -LiteralPath $NanoRuntime -Destination $runtimeDir -Recurse
         Copy-Item -LiteralPath $NanoModel -Destination (Join-Path $nanoDir 'model.gguf')
         if ((Get-FileHash -LiteralPath (Join-Path $nanoDir 'model.gguf') -Algorithm SHA256).Hash -ne $expectedNanoHash) { throw 'Nano model copy failed checksum.' }
-        if (-not (Test-Path -LiteralPath (Join-Path $runtimeDir 'llama-server.exe') -PathType Leaf)) { throw 'Nano runtime copy failed.' }
+        if ((Get-FileHash -LiteralPath (Join-Path $runtimeDir 'llama-server.exe') -Algorithm SHA256).Hash -ne $pin.runtimeSha256) { throw 'Nano runtime copy failed checksum.' }
         Set-Content -LiteralPath (Join-Path $nanoDir 'device.txt') -Value $device -Encoding ascii
         Write-Host 'Nano Local installed in portable build.' -ForegroundColor Green
     } else {
@@ -209,6 +181,9 @@ catch {
     if ($zip -and $packagingStarted -and (Test-Path -LiteralPath $zip)) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
 }
 finally {
+    if ($nanoWork -and (Test-Path -LiteralPath $nanoWork)) {
+        Remove-Item -LiteralPath $nanoWork -Recurse -Force -ErrorAction SilentlyContinue
+    }
     if ($transcriptStarted) { Stop-Transcript | Out-Null }
 }
 if (-not $success) { exit 1 }
