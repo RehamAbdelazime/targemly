@@ -120,13 +120,14 @@ public static class Replay
     {
         // Altyazı görünümü (yerleşim, boy, zemin) kullanıcınınkiyle aynı olsun diye ayar dosyasından okunur; dosyaya
         // hiçbir şey yazılmaz.
-        // Preserve the actual crop, automatic-region mode, style and live-zone
-        // configuration. Force Nano and keep all changes in memory.
+        // Preserve crop, automatic-region mode and style. Isolate the main
+        // subtitle path by disabling live zones in replay only; no saved changes.
         private UserSettings settings = new FileSettingsStore().Load() with
         {
             Engine = TranslationEngine.NanoLocal,
             TranslationEngineChosen = true,
-            VideoSource = VideoSourceType.DesktopScreen
+            VideoSource = VideoSourceType.DesktopScreen,
+            LiveZones = []
         };
         public UserSettings Load() => settings;
         public void Save(UserSettings value) => settings = value;

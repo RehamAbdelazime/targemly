@@ -932,6 +932,13 @@ await failingPipeline.ProcessAsync(tinyFrame, fullRegion);
 await failingPipeline.WaitForTranslationsAsync().WaitAsync(TimeSpan.FromSeconds(5));
 Check(failingSender.Sent == 1 && failingSender.Cleared == 1, "Failed replacement retires carried display");
 
+// Benchmark metrics must expose deletion, insertion, negation and punctuation.
+Check(BenchmarkText.EditDistance("Hello there.", " HELLO\nthere. ") == 0, "Layout/case normalization");
+Check(BenchmarkText.EditDistance("Can I help?", "") == 11, "Missing subtitle counts all characters");
+Check(BenchmarkText.EditDistance("", "noise") == 5, "Blank false positive measured");
+Check(BenchmarkText.EditDistance("I can stay.", "I can't stay.") == 2, "Meaning-changing edit measured");
+Check(BenchmarkText.EditDistance("No!", "No?") == 1, "Punctuation retained");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

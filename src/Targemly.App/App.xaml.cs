@@ -37,6 +37,13 @@ public partial class App : Application
             Shutdown();
             return;
         }
+        if (e.Args is [var benchmarkMode, var manifest, var report] &&
+            benchmarkMode is "--benchmark-ocr" or "--benchmark-nano")
+        {
+            UseSpelling();
+            StageBenchmark.Run(this, benchmarkMode, manifest, report);
+            return;
+        }
         if (Replay.Options.Parse(e.Args) is { } replay)
         {
             UseSpelling();
