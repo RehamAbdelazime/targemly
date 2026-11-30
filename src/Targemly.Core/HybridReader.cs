@@ -39,6 +39,9 @@ public sealed partial class HybridReader(ITextReader fast, ITextReader strong, F
     /// <summary>Live source confirmation must not count an older strong OCR
     /// result as independent evidence from the current image.</summary>
     public bool RequireFreshEvidence { get; set; }
+    /// <summary>Opt-in candidate for the OCR benchmark. Recover clean-looking
+    /// incomplete reads without treating their valid words as proof of completeness.</summary>
+    public bool ProbeIncompleteDialogue { get; set; }
     /// <summary>Okumanın puanı (yüksek: daha çok gerçek sözcük); verilmezse <see cref="OcrNoise.Score"/>.</summary>
     public Func<string, int>? Score { get; set; }
     /// <summary>
@@ -82,6 +85,19 @@ public sealed partial class HybridReader(ITextReader fast, ITextReader strong, F
             StrongWins++;
             Log?.Invoke($"güçlü okuyucu ({lastStrongMs} ms): hızlı okuyucu boş döndü → {SubtitleLog.Excerpt(probed.Text)}");
             return probed;
+        }
+        if (ProbeIncompleteDialogue && !Misread(text) && LooksIncomplete(text))
+        {
+            // The strong reader sees the same pixels. Accept a literal
+            // completion or a repair of a detached leading glyph, not a
+            // different plausible sentence merely because it is longer.
+            var candidate = Tidy(Strong(image, deep));
+            if (!Misread(candidate.Text) && IsSupportedCompletion(text, candidate.Text))
+            {
+                StrongWins++;
+                return candidate;
+            }
+            return quick;
         }
         // Aynı yazı hâlâ ekranda: güçlü okuyucunun az önceki kararı kullanılır.
         // Hızlı okuyucu ekranda duran yazıyı kareden kareye biraz farklı okur; neredeyse aynı okuma aynı yazıdır.
@@ -249,6 +265,34 @@ public sealed partial class HybridReader(ITextReader fast, ITextReader strong, F
         if (a == b) return true;
         var (left, right) = (TextMatch.Normalize(a), TextMatch.Normalize(b));
         return left.Length >= 6 && right.Length >= 6 && TextMatch.IsSimilar(left, right, 0.75);
+    }
+
+    private static string[] Tokens(string text) => text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+    private static bool DetachedGlyph(string token) => token.Length == 1 && char.IsLetter(token[0]) &&
+        !token.Equals("I", StringComparison.OrdinalIgnoreCase) && !token.Equals("a", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool LooksIncomplete(string text)
+    {
+        var words = Tokens(text);
+        return words.Any(DetachedGlyph) ||
+            (words.Length is 2 or 3 && !SubtitleStabilizer.EndsSentence(text));
+    }
+
+    internal static bool IsSupportedCompletion(string current, string candidate)
+    {
+        var a = Tokens(current);
+        var b = Tokens(candidate);
+        if (a.Length == 0 || b.Length == 0) return false;
+        // Punctuation and case are kept in the returned OCR text. The
+        // comparison permits terminal punctuation on the overlapping word.
+        static string Word(string word) => word.TrimEnd('.', ',', '!', '?', '…', ':', ';').ToLowerInvariant();
+        if (b.Length >= a.Length && b.Length > 1 && b.Length > a.Length &&
+            a.Select(Word).SequenceEqual(b.Take(a.Length).Select(Word))) return true;
+        // A detached first letter can be expanded only when the remainder
+        // of the same reading is independently reproduced, word for word.
+        return a.Length >= 3 && b.Length == a.Length && DetachedGlyph(a[0]) &&
+            b[0].Length > 1 && b[0].StartsWith(a[0], StringComparison.OrdinalIgnoreCase) &&
+            a.Skip(1).Select(Word).SequenceEqual(b.Skip(1).Select(Word));
     }
 
     private bool Misread(string text) => OcrNoise.LooksGarbled(text) || (LooksMisread?.Invoke(text) ?? false);

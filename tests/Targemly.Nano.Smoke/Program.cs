@@ -939,6 +939,30 @@ Check(BenchmarkText.EditDistance("", "noise") == 5, "Blank false positive measur
 Check(BenchmarkText.EditDistance("I can stay.", "I can't stay.") == 2, "Meaning-changing edit measured");
 Check(BenchmarkText.EditDistance("No!", "No?") == 1, "Punctuation retained");
 
+// Benchmark-only recovery policy: valid words are not proof that the
+// OCR saw the whole caption. Never replace a clean read with unrelated text.
+var incompleteFast = new AuditReader { Text = "Was he" };
+var incompleteStrong = new AuditReader { Text = "Was he sick?" };
+var recoveryTrial = new HybridReader(incompleteFast, incompleteStrong)
+{
+    RequireFreshEvidence = true, ProbeIncompleteDialogue = true
+};
+Check(recoveryTrial.ReadLines(tinyFrame, false).Text == "Was he sick?", "Independent same-frame completion");
+incompleteFast.Text = "C\\nI help?".Replace("\\n", "\n");
+incompleteStrong.Text = "Can I help?";
+Check(recoveryTrial.ReadLines(tinyFrame, false).Text == "Can I help?", "Detached leading glyph repaired by second reader");
+incompleteFast.Text = "Was he";
+incompleteStrong.Text = "Did he leave?";
+Check(recoveryTrial.ReadLines(tinyFrame, false).Text == "Was he", "Unrelated plausible text is not completion");
+incompleteFast.Text = "No.";
+incompleteStrong.Text = "No. I won't.";
+var beforeShort = recoveryTrial.StrongRuns;
+Check(recoveryTrial.ReadLines(tinyFrame, false).Text == "No." && recoveryTrial.StrongRuns == beforeShort,
+    "Valid short complete utterance does not force costly recovery");
+var existingHybrid = new HybridReader(new AuditReader { Text = "Was he" }, new AuditReader { Text = "Was he sick?" })
+    { RequireFreshEvidence = true };
+Check(existingHybrid.ReadLines(tinyFrame, false).Text == "Was he", "Production recovery policy remains opt-in");
+
 Console.WriteLine("Nano, OCR scheduler, stabilization, pixel equivalence, pipeline, persistence, SSE, snapshot writer, manual cancellation, locator, OCR ownership, queue and recall smoke checks passed.");
 
 sealed class AuditReader : ITextReader

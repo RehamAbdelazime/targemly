@@ -142,18 +142,35 @@ internal static class StageBenchmark
         var color = WindowsOcrReader.Create("en") ?? throw new InvalidOperationException("English Windows OCR unavailable.");
         color.RecoverColoredSubtitles = true;
         var frames = manifest.Cases.Select(c => (Case: c, Image: LoadImage(directory, c.Image))).ToArray();
+        var ppDirectory = Path.Combine(AppPaths.Models, "ppocr");
+        using var direct = PpOcrReader.IsInstalled(ppDirectory)
+            ? new PpOcrReader(ppDirectory, "en") { Score = SubtitlePipeline.ExtraReadingScore ?? OcrNoise.Score }
+            : null;
         // Warm up each path on the same fixture, without counting this as a sample.
         normal.ReadLines(frames[0].Image, false);
         color.ReadLines(frames[0].Image, false);
         var warm = services.MakeSubtitleReader("en") ?? throw new InvalidOperationException("Subtitle reader unavailable.");
         warm.ReadLines(frames[0].Image, false);
+        direct?.ReadLines(frames[0].Image, false);
         foreach (var (fixture, image) in frames)
         {
             var production = services.MakeSubtitleReader("en") ?? throw new InvalidOperationException("Subtitle reader unavailable.");
             if (production is HybridReader hybrid) hybrid.RequireFreshEvidence = true;
-            foreach (var (name, reader) in new (string, ITextReader)[] {
+            var readers = new List<(string Name, ITextReader Reader)> {
                 ("windows-legacy", normal), ("windows-color", color),
-                (production is HybridReader ? "hybrid" : "production-windows-only", production) })
+                (production is HybridReader ? "hybrid" : "production-windows-only", production) };
+            if (direct is not null)
+            {
+                readers.Add(("ppocr-direct", direct));
+                var trial = services.MakeSubtitleReader("en");
+                if (trial is HybridReader recovery)
+                {
+                    recovery.RequireFreshEvidence = true;
+                    recovery.ProbeIncompleteDialogue = true;
+                    readers.Add(("hybrid-recovery-trial", recovery));
+                }
+            }
+            foreach (var (name, reader) in readers)
             {
                 var started = Stopwatch.GetTimestamp();
                 string? actual = null, error = null;
